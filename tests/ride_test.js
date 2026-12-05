@@ -30,15 +30,17 @@ for(let k=0;k<60*30;k++){
   }
   if(sf.state==='ride' && bw){
     const nx=bw.dx,nz=bw.dz; const tx=nz,tz=-nx;
-    const dStar=0.45*bw.wf;
+    const dStar=(+(process.env.DS||0.45))*bw.wf;
     // speed regulation: if column under us already breaking, drive down-line harder (trim)
     if(sf._pd===undefined)sf._pd=bw.d; const dd=(bw.d-sf._pd)/dt; sf._pd=bw.d;
-    let beta=Math.asin(S.clamp(bw.c/Math.max(sf.speed,0.1),0,1)) + 1.4*(dStar-bw.d)/bw.wf - 0.25*dd;
+    let beta=Math.asin(S.clamp(bw.c/Math.max(sf.speed,0.1),0,1)) + (+(process.env.KD||1.4))*(dStar-bw.d)/bw.wf - (+(process.env.KV||0.25))*dd;
     beta=S.clamp(beta,-0.9,1.4);
     const hx=tx*Math.cos(beta)+nx*Math.sin(beta), hz=tz*Math.cos(beta)+nz*Math.sin(beta);
     const fx=sf.fx,fz=sf.fz; const hr=-hx*fz+hz*fx; const hf=hx*fx+hz*fz;
     const err=Math.atan2(hr,hf);
-    input.steer=S.clamp(err*2.2,-1,1); input.weight=0.5;
+    if(process.env.KEYS){ const ph=(sf.rideT%2.0)/2.0; const iy = process.env.KEYS==='r' ? 0 : (ph<0.3?1:(ph>=0.5&&ph<0.8?-1:0));
+      let x=tx-iy*nx, z=tz-iy*nz; const l=Math.hypot(x,z); x/=l; z/=l; const v=Math.max(sf.speed,bw.c*1.15); x=x*v+nx*bw.c; z=z*v+nz*bw.c; const m=Math.hypot(x,z); input={dir:{x:x/m,z:z/m}}; }
+    else if(process.env.DIR) input={dir:{x:hx,z:hz}}; else input.steer=S.clamp(err*2.2,-1,1);
   }
   sf.step(dt,oc,input);
   if(sf.state==='ride' && bw){
@@ -46,7 +48,7 @@ for(let k=0;k<60*30;k++){
     if(age>0.55 && bw.d>-1 && bw.d<bw.wf+1){ end=`engulfed (age ${age.toFixed(2)})`; }
     if(bw.d < -0.35*bw.wb){ end='fell off back'; }
     if(sf.bal>1){ end='balance fall'; }
-    if(k%15===0) log.push(`t=${t.toFixed(1)} x=${sf.x.toFixed(1)} z=${sf.z.toFixed(1)} v=${sf.speed.toFixed(1)} d=${bw.d.toFixed(2)}/${bw.wf.toFixed(1)} H=${bw.H.toFixed(2)} age=${bw.age.toFixed(2)} lean=${(sf.lean*57).toFixed(0)} req=${(sf.leanReq*57).toFixed(0)} bal=${sf.bal.toFixed(2)} skid=${sf.skid.toFixed(2)} gn=${sf.gn.toFixed(1)} h=${bw.h.toFixed(1)}`);
+    if(k%15===0) log.push(`t=${t.toFixed(1)} x=${sf.x.toFixed(1)} z=${sf.z.toFixed(1)} v=${sf.speed.toFixed(1)} d=${bw.d.toFixed(2)}/${bw.wf.toFixed(1)} H=${bw.H.toFixed(2)} age=${bw.age.toFixed(2)} lean=${(sf.lean*57).toFixed(0)} req=${(sf.leanReq*57).toFixed(0)} bal=${sf.bal.toFixed(2)} skid=${sf.skid.toFixed(2)} gn=${sf.gn.toFixed(1)} h=${bw.h.toFixed(1)} r=${bw.r.toFixed(2)}`);
     if(end) break;
   }
 }

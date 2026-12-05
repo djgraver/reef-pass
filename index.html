@@ -78,24 +78,25 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <p>Swell (13 s period) is spawned 700 m offshore in sets of 4-7 waves with lulls between. Each crest is a line whose every point moves at the local linear-wave speed for the depth under it, so it refracts (Snell) around the reef. Wave energy flux is conserved along the crest, which gives shoaling and the focusing at the peak.</p>
   <p>A column breaks when its height passes about 0.8-1.0 x the depth (steeper reef = higher index). The Iribarren number at that moment decides how hard the lip throws. The angled ledge makes the break peel toward the channel at about 7 m/s for roughly 11 s.</p>
   <h3>How the board works</h3>
-  <p>Gravity pulls you down the moving face. Fins resist sideways slip, so the board carves on its rail: turn radius shrinks as you lay the rail over, but only if you have the speed to hold the lean. Too much lean for your speed, or too little, drains the balance bar. Weight forward trims, weight back pivots and stalls.</p>
+  <p>Gravity pulls you down the moving face. Fins resist sideways slip, so the board carves on its rail. You balance over the rail, so the turn radius is what your lean can hold at your speed (R = v&sup2; / g tan&theta;): slow turns are tight, fast turns are long arcs, and the rail can't bite tighter than its own curve. Lay it over harder than the fins can hold and the tail slides (spray, lost speed, spin-out).</p>
+  <p>The arrows say where you want to go on the screen, and the camera rides along with the wave. Your rider rolls onto whichever rail turns the board that way, with the lag of a real body. Holding <kbd>→</kbd> trims down the line at the angle that keeps you in the wave; add <kbd>↓</kbd> to drop to the bottom, then <kbd>↑</kbd> to drive back up the face.</p>
   <h3>Keys</h3>
-  <p><kbd>←</kbd><kbd>→</kbd> lean on a rail · <kbd>↑</kbd> weight forward / paddle hard · <kbd>↓</kbd> weight back · <kbd>Space</kbd> pop up · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
+  <p><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> where to go on screen (paddling: angle the takeoff) · hold <kbd>Space</kbd> drive (knees bent: more grip, tighter rail, speed out of loaded turns; while paddling: paddle hard / pop up) · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
 </div>
 <div id="title"><div class="card panel">
   <h1>Reef Pass</h1>
   <p>A left-hand reef pass off a small island. Pick a wave from the set, get planked into position, paddle in, and draw lines with your rail all the way to the channel.</p>
   <div class="keys">
     <div><kbd>↑</kbd><kbd>↓</kbd> choose wave, <kbd>Space</kbd> go</div>
-    <div><kbd>←</kbd><kbd>→</kbd> lean onto a rail</div>
-    <div><kbd>↑</kbd> weight forward · <kbd>↓</kbd> back</div>
+    <div><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> point where you want to go on the wave</div>
+    <div>hold <kbd>Space</kbd> drive through the turn</div>
     <div><kbd>C</kbd> camera · <kbd>H</kbd> physics notes</div>
   </div>
-  <p style="opacity:.75;font-size:13px">Turns need speed: lay the rail down in the pit, ride up the face, redirect. Don't get caught by the lip.</p>
+  <p style="opacity:.75;font-size:13px">Hold → to trim down the line. Drop to the bottom (↓), drive up the face (↑), and redirect under the lip. Don't get caught by the whitewater.</p>
   <button id="startBtn">Paddle out</button>
 </div></div>
-<div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⏎</button></div></div>
-<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v1</div><div id="stats"></div>
+<div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⤓</button></div></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v2</div><div id="stats"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 // ============================================================================
@@ -356,11 +357,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   function profileParams(H, L, r, age, Hw) {
     // r = H / (gamma*h): 1 at breaking.  Real shoaling waves stand up in the
     // last ~1-2 s: crest peaks, back shortens, front becomes steep and concave.
-    const s = sstep(0.45, 1.0, r);
+    const s = sstep(0.40, 1.0, r);
     const wb = 0.24 * L * (1 - 0.35 * s);
     let wf, n, nb;
     if (age < 0) {
-      n = 2 + 3.2 * s * s;
+      n = 2 + 4.0 * s * Math.sqrt(s);
       nb = 2 + 1.2 * s;
       wf = Math.max(1.05 * H, wb * (1 - 0.86 * s));
     } else {
@@ -382,7 +383,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       this.spawnZ = -660;
       this.nextSpawn = 0;
       this.queue = []; // upcoming wave heights (break height targets)
-      this.setCount = 0; this.inSet = false; this.H_SET = 2.3;
+      this.setCount = 0; this.inSet = false; this.H_SET = 2.8;
       this.rng = mulberry(12345);
       this.planSchedule();
     }
@@ -527,9 +528,21 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         this.lean += (-(input.steer || 0) * 0.15 - this.lean) * dt * 4;
         if (st === 'popup' && this.stateT > 0.42) { this.state = 'ride'; this.stateT = 0; }
       } else if (st === 'ride') {
-        // --- rider lean: damped spring toward commanded rail angle
-        const w = input.weight || 0;
-        const leanT = clamp(input.steer || 0, -1, 1) * SP.leanMax;
+        // --- rider lean: damped spring toward commanded rail angle.
+        // input.dir = desired heading (world x,z): the rider rolls onto the rail that
+        // turns the board toward it.  input.steer is the raw rail command (legacy/autopilot).
+        const w = 0;
+        const drive = input.drive ? 1 : 0;
+        const leanMax = SP.leanMax * (1 + 0.15 * drive);
+        let leanT;
+        if (input.dir) {
+          const dx = input.dir.x, dz = input.dir.z;
+          const err = Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz); // + = target on the right
+          leanT = clamp(err * 1.5 - this.yawRate * 0.18, -leanMax, leanMax);
+          this.steer = clamp(leanT / SP.leanMax, -1, 1);
+        } else if (input.steer !== undefined && input.steer !== 0) {
+          leanT = clamp(input.steer, -1, 1) * leanMax; this.steer = input.steer;
+        } else { leanT = clamp(-this.yawRate * 0.25, -0.3, 0.3); this.steer = 0; }
         const k = SP.leanW * SP.leanW, c = 2 * SP.leanZ * SP.leanW;
         const la = k * (leanT - this.lean) - c * this.leanV;
         this.leanV += la * dt; this.lean += this.leanV * dt;
@@ -537,24 +550,30 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         // pumping: active unweight/weight cycles on a sloped face add energy
         this.pumpT = this.pumpT * Math.exp(-dt * 2.5) + Math.abs(this.leanV) * dt;
         const pump = clamp(this.pumpT, 0, 1.2) * Math.min(1, this.slope * 1.6) * 1.1;
-        // --- planing drag along the board
-        const trim = w > 0 ? 1 - 0.18 * w : 1 + 1.6 * -w; // weight forward = trim, back = stall
+        // --- planing drag along the board (driving = knees bent, slightly more wetted area)
+        const trim = 1 + 0.12 * drive;
         const dragF = -(SP.cdQ * trim * vf * Math.abs(vf) + SP.cdL * trim * vf) - (Math.abs(vf) < 2.2 ? 0.8 * vf : 0);
         const railS = Math.sin(Math.abs(this.lean));
-        // --- lateral grip
-        const aGrip = SP.mu * gn * (0.45 + 0.75 * railS);
+        // --- lateral grip (compressing = more load through the fins)
+        // on a steep face the rider sets the uphill rail without thinking about it
+        const railHold = Math.max(railS, Math.min(0.75, this.slope * 0.8));
+        const aGrip = SP.mu * gn * (0.45 + 0.75 * railHold) * (1 + 0.22 * drive);
         let aLat = -SP.kLat * vs;
         this.skid = 0;
         if (Math.abs(aLat) > aGrip) { this.skid = (Math.abs(aLat) - aGrip) / aGrip; aLat = Math.sign(aLat) * aGrip; }
         // induced drag of a loaded rail + spray loss when skidding
         const induced = -Math.abs(aLat) * 0.05 * Math.sign(vf) - this.skid * 0.6 * Math.sign(vf);
-        const aF = dragF + induced + pump * Math.sign(vf || 1);
+        // driving through a loaded turn converts g-load into speed (rider extends out of it)
+        const driveGain = drive * clamp((this.gn - g) / g, 0, 1.2) * railS * 1.6;
+        const aF = dragF + induced + pump * Math.sign(vf || 1) + driveGain * Math.sign(vf || 1);
         ax += aF * fx + aLat * rx; az += aF * fz + aLat * rz;
-        // --- yaw: carve + back-foot pivot
+        // --- yaw: coordinated carve.  The rider balances over the rail, so the turn
+        // radius is what the lean can hold at this speed (R = v^2 / (gn tan lean)),
+        // but never tighter than the rail line allows (R0 / sin lean).  Fast = wide arcs.
         const v = Math.abs(vf);
-        let wc = v * Math.sin(this.lean) / SP.R0;
-        const pivot = (w < 0 ? -w : 0) * Math.sign(this.lean) * Math.min(1, Math.abs(this.lean) * 2) * 2.2 / (1 + v / 5);
-        let wcmd = wc + pivot;
+        const sl = Math.sin(this.lean), tl = Math.tan(clamp(this.lean, -1.2, 1.2));
+        const wCoord = gn * tl / Math.max(2.5, v), wGeo = v * sl / (SP.R0 * (1 - 0.15 * drive));
+        let wcmd = Math.abs(wCoord) < Math.abs(wGeo) ? wCoord : wGeo;
         // grip-limited: the board cannot turn harder than the rail holds
         const wmax = aGrip / Math.max(1, v) * 1.15;
         if (Math.abs(wcmd) > wmax) { this.skid = Math.max(this.skid, (Math.abs(wcmd) - wmax) / wmax * 0.5); wcmd = Math.sign(wcmd) * wmax; }
@@ -563,10 +582,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         this.alat = v * this.yawRate;
         this.leanReq = Math.atan2(this.alat, gn);
         const err = Math.abs(this.lean - this.leanReq) - SP.balTol;
-        this.bal = clamp(this.bal + (err > 0 ? err * 3.2 : -0.9) * dt, 0, 1.5);
+        this.bal = clamp(this.bal + (err > 0 ? err * 2.4 : -0.9) * dt, 0, 1.5);
         if (this.skid > 1.6) this.bal += this.skid * dt * 1.5;
         this.spray = Math.abs(aLat) * railS * v / 40 + this.skid * 0.5;
-        this.weight = w; this.steer = input.steer || 0;
+        this.drive = drive;
+        this.weight = w;
       }
       // integrate
       this.vx += ax * dt; this.vz += az * dt;
@@ -619,10 +639,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   }
 
   const VERT_WATER = `
-    attribute float aFoam; attribute float aDepth; attribute float aThin; attribute float aWet;
-    varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+    attribute float aFoam; attribute float aDepth; attribute float aThin; attribute float aWet; attribute float aFace;
+    varying float vFace; varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
     void main(){
-      vFoam=aFoam; vDepth=aDepth; vThin=aThin; vWet=aWet;
+      vFace=aFace; vFoam=aFoam; vDepth=aDepth; vThin=aThin; vWet=aWet;
       vec4 wp = modelMatrix * vec4(position,1.0);
       vWorld = wp.xyz; vEta = position.y; vNormal = normal;
       gl_Position = projectionMatrix * viewMatrix * wp;
@@ -640,10 +660,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   const FRAG_WATER = `
     precision highp float;
     uniform vec3 uSun; uniform vec3 uSky; uniform vec3 uHorizon; uniform float uTime; uniform vec3 uCam; uniform float uFogNear; uniform float uFogFar;
-    varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+    varying float vFace; varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
     ${FRAG_COMMON}
     void main(){
       vec3 n = normalize(vNormal);
+      float dist = length(uCam - vWorld);
       vec3 v = normalize(uCam - vWorld);
       // water colour from the water column under the surface (wave crests look deeper)
       float col = max(0.0, vDepth) + max(0.0, vEta) * 2.2;
@@ -660,19 +681,22 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       // caustic shimmer
       float ca = vnoise(vWorld.xz*0.9 + vec2(uTime*0.6, uTime*0.4)) * vnoise(vWorld.xz*1.1 - vec2(uTime*0.5, -uTime*0.3));
       base += vec3(0.10, 0.12, 0.10) * smoothstep(0.35, 0.6, ca) * shallowK;
-      // steep faces: darker, bluer (no shallow reef seen through them)
+      // wave faces: deep blue-green at the base, clearer and greener up the face, and a
+      // bright translucent band under the crest where the light comes through the water
       float steep = 1.0 - n.y;
-      base = mix(base, vec3(0.02, 0.24, 0.36), smoothstep(0.02, 0.28, steep) * 0.92);
-      // light through a thin, steep wave face (sun behind the wave)
       float back = 0.45 + 0.55 * max(0.0, dot(-uSun, v));
-      base = mix(base, vec3(0.26, 0.82, 0.64), clamp(vThin * 1.6, 0.0, 1.0) * back);
-      // swell lines: faces tilted toward the viewer read darker, backs catch the sky
+      float faceK = smoothstep(0.03, 0.22, steep) * (1.0 - smoothstep(60.0, 140.0, dist) * 0.6);
+      vec3 faceC = mix(vec3(0.02, 0.19, 0.31), vec3(0.04, 0.38, 0.50), smoothstep(0.05, 0.55, vFace));
+      faceC = mix(faceC, vec3(0.13, 0.66, 0.64), smoothstep(0.45, 0.92, vFace) * (0.45 + 0.55 * back));
+      base = mix(base, faceC, faceK * 0.95);
+      base = mix(base, vec3(0.30, 0.86, 0.70), clamp(vThin * 1.3, 0.0, 1.0) * back * 0.7);
+      // distant swell lines: faces tilted toward the viewer read darker, backs catch the sky
       vec2 vh = normalize(v.xz + 0.0001);
       float tilt = dot(n.xz, vh);
-      base *= 1.0 - clamp(tilt * 7.0, -0.3, 0.45);
+      base *= 1.0 - clamp(tilt * 7.0, -0.3, 0.45) * smoothstep(45.0, 110.0, dist);
       // faint vertical streaks down the face
       float streak = vnoise(vec2(dot(vWorld.xz, normalize(vec2(n.z, -n.x)+0.0001)) * 1.5, vEta * 0.6));
-      base *= 1.0 + (streak - 0.5) * 0.18 * smoothstep(0.1, 0.5, steep);
+      base *= 1.0 + (streak - 0.5) * 0.22 * faceK;
       // diffuse + fresnel sky reflection + sun glint
       float diff = 0.62 + 0.38 * max(0.0, dot(n, uSun));
       float fres = pow(1.0 - max(0.0, dot(n, v)), 5.0);
@@ -691,7 +715,6 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       // wet sand band
       c = mix(c, vec3(0.75,0.68,0.5), vWet);
       // fog
-      float dist = length(uCam - vWorld);
       c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
       gl_FragColor = vec4(posterize(c, 14.0), 1.0);
     }`;
@@ -734,6 +757,23 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       if (vDir.y < 0.0) c = uHorizon;
       gl_FragColor = vec4(posterize(c, 18.0), 1.0); }`;
 
+  // Strips of NC columns x NS vertices: copy each inactive column (alpha at vertex `probe`
+  // is 0) from the nearest active column; strips with nothing active are hidden.
+  function collapseStrip(pos, alpha, c0, NC, NS, probe) {
+    let last = -1;
+    const copyCol = (dst, src) => { for (let q = 0; q < NS; q++) { const d = (dst * NS + q) * 3, s = (src * NS + q) * 3; pos[d] = pos[s]; pos[d + 1] = pos[s + 1]; pos[d + 2] = pos[s + 2]; } };
+    const near = new Int32Array(NC).fill(-1);
+    for (let i = 0; i < NC; i++) { if (alpha[(c0 + i) * NS + probe] > 0) last = i; near[i] = last; }
+    last = -1;
+    for (let i = NC - 1; i >= 0; i--) {
+      if (alpha[(c0 + i) * NS + probe] > 0) { last = i; continue; }
+      const l = near[i], r = last;
+      const src = l < 0 ? r : r < 0 ? l : (i - l <= r - i ? l : r);
+      if (src >= 0) copyCol(c0 + i, c0 + src);
+      else for (let q = 0; q < NS; q++) { const d = ((c0 + i) * NS + q) * 3; pos[d] = 0; pos[d + 1] = -60; pos[d + 2] = 0; }
+    }
+  }
+
   // ---------------------------------------------------------------- Renderer
   class Renderer {
     constructor(canvas, ocean) {
@@ -751,6 +791,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       this.buildIsland();
       this.buildParticles();
       this.buildLip();
+      this.buildFoam();
       const amb = new THREE.HemisphereLight(0xcfe8ff, 0x5a7a70, 0.75); this.scene.add(amb);
       const dl = new THREE.DirectionalLight(0xfff2d8, 0.85); dl.position.copy(this.sun).multiplyScalar(100); this.scene.add(dl);
       this.resize();
@@ -777,7 +818,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     buildWater() {
       const pos = new Float32Array(NV * 3), nrm = new Float32Array(NV * 3);
       this.wFoam = new Float32Array(NV); this.wDepth = new Float32Array(NV); this.wThin = new Float32Array(NV); this.wWet = new Float32Array(NV);
-      this.wEta = new Float32Array(NV);
+      this.wEta = new Float32Array(NV); this.wFace = new Float32Array(NV);
       for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
         const k = j * NX + i, x = WX0 + i * WDX, z = zRows[j];
         pos[k * 3] = x; pos[k * 3 + 1] = 0; pos[k * 3 + 2] = z;
@@ -800,6 +841,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       g.setAttribute('aDepth', new THREE.BufferAttribute(this.wDepth, 1));
       g.setAttribute('aThin', new THREE.BufferAttribute(this.wThin, 1));
       g.setAttribute('aWet', new THREE.BufferAttribute(this.wWet, 1));
+      g.setAttribute('aFace', new THREE.BufferAttribute(this.wFace, 1));
       g.setIndex(idx);
       this.waterUniforms = {
         uSun: { value: this.sun }, uSky: { value: this.colors.sky }, uHorizon: { value: this.colors.horizon },
@@ -812,6 +854,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       g.attributes.normal.setUsage(THREE.DynamicDrawUsage);
       g.attributes.aFoam.setUsage(THREE.DynamicDrawUsage);
       g.attributes.aThin.setUsage(THREE.DynamicDrawUsage);
+      g.attributes.aFace.setUsage(THREE.DynamicDrawUsage);
     }
     buildIsland() {
       // land heightfield
@@ -940,12 +983,53 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       this.lipGeo = g;
     }
 
+    buildFoam() {
+      // Whitewater as a solid rolling wall: for every broken column a cross-section
+      // that rises out of the water at the bore front, rolls over a lumpy top and
+      // tapers into the foam trail behind.  Shaded flat (chunky), churned by noise.
+      const FS = this.FS = 14, NSL = this.FSLOTS = 4; // one strip per wave slot (several bores can be alive)
+      const n = NX * FS * NSL;
+      this.foamPos = new Float32Array(n * 3); this.foamA = new Float32Array(n); this.foamH = new Float32Array(n);
+      const idx = [];
+      for (let sl = 0; sl < NSL; sl++) for (let i = 0; i < NX - 1; i++) for (let s = 0; s < FS - 1; s++) {
+        const a = (sl * NX + i) * FS + s, b = a + 1, c = a + FS, d = c + 1; idx.push(a, b, c, b, d, c);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(this.foamPos, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aA', new THREE.BufferAttribute(this.foamA, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aH', new THREE.BufferAttribute(this.foamH, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setIndex(idx);
+      const mat = new THREE.ShaderMaterial({
+        side: THREE.DoubleSide, uniforms: this.waterUniforms, extensions: { derivatives: true },
+        vertexShader: `attribute float aA; attribute float aH; varying float vA; varying float vH; varying vec3 vW;
+          void main(){ vA=aA; vH=aH; vec4 wp=modelMatrix*vec4(position,1.0); vW=wp.xyz; gl_Position=projectionMatrix*viewMatrix*wp; }`,
+        fragmentShader: `precision highp float; uniform vec3 uSun; uniform vec3 uCam; uniform float uTime; uniform vec3 uHorizon; uniform float uFogNear; uniform float uFogFar;
+          varying float vA; varying float vH; varying vec3 vW; ${FRAG_COMMON}
+          void main(){
+            float nz = vnoise(vW.xz * 1.7 + vec2(0.0, -uTime * 1.3)) * 0.6 + vnoise(vW.xy * 3.1 + uTime * 0.7) * 0.4;
+            float a = vA * (0.75 + 0.5 * nz);
+            if (a < 0.03 || a < bayer4(gl_FragCoord.xy) * 0.9 + 0.05) discard;
+            vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); vec3 v = normalize(uCam - vW); if (dot(n, v) < 0.0) n = -n;
+            float lit = 0.62 + 0.38 * max(0.0, dot(n, normalize(uSun + vec3(0.0, 0.6, 0.0))));
+            // aerated water: bright where it faces up / the sky, blue-grey in its own shadow
+            // and near the base where it is mixed with green water
+            float baseK = smoothstep(0.0, 0.55, vH);
+            vec3 c = mix(vec3(0.50, 0.68, 0.72), vec3(0.98, 0.99, 1.0), lit * (0.55 + 0.45 * baseK));
+            c *= 0.88 + 0.18 * smoothstep(0.35, 0.75, nz);
+            c = mix(c, vec3(0.30, 0.62, 0.64), (1.0 - baseK) * 0.35);
+            float dist = length(uCam - vW); c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
+            gl_FragColor = vec4(posterize(c, 9.0), 1.0); }`,
+      });
+      const m = new THREE.Mesh(g, mat); m.frustumCulled = false; this.scene.add(m);
+      this.foamGeo = g; this.foamMesh = m;
+    }
+
     // ------------------------------------------------------------ per frame
     updateWater(dt) {
       const oc = this.ocean;
       const pos = this.waterGeo.attributes.position.array, nrm = this.waterGeo.attributes.normal.array;
-      const eta = this.wEta, thin = this.wThin, foam = this.wFoam;
-      eta.fill(0); thin.fill(0);
+      const eta = this.wEta, thin = this.wThin, foam = this.wFoam, face = this.wFace;
+      eta.fill(0); thin.fill(0); face.fill(0);
       const fdec = Math.exp(-dt / 4.5);
       for (let k = 0; k < NV; k++) foam[k] *= fdec;
       for (const w of oc.waves) {
@@ -967,6 +1051,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             const e = S.shape(d, H, p.wb, p.wf, p.n, p.nb);
             const k = j * NX + i;
             eta[k] += e;
+            if (H > 0.3) face[k] = Math.max(face[k], d > 0 ? e / H : 0.75 * e / H);
             if (!broken) {
               // thin, lit water near the top of a steep face
               if (d > -0.8 && d < p.wf * 0.55) thin[k] = Math.max(thin[k], r * r * (1 - Math.abs(d + 0.1) / (p.wf * 0.6)) * clamp(H / 1.2, 0, 1));
@@ -1007,16 +1092,20 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         }
       }
       const at = this.waterGeo.attributes;
-      at.position.needsUpdate = true; at.normal.needsUpdate = true; at.aFoam.needsUpdate = true; at.aThin.needsUpdate = true;
+      at.position.needsUpdate = true; at.normal.needsUpdate = true; at.aFoam.needsUpdate = true; at.aThin.needsUpdate = true; at.aFace.needsUpdate = true;
     }
 
     updateLipAndWhitewater(dt, camPos) {
       const oc = this.ocean, LS = this.LS;
       const lp = this.lipPos, la = this.lipAlpha, ln = this.lipNrm;
       la.fill(0);
+      const FS = this.FS, fp = this.foamPos, fa = this.foamA, fh = this.foamH; fa.fill(0);
+      const T = this.time;
       const rnd = Math.random;
       for (const w of oc.waves) {
         if (w.minZ > 200) continue;
+        if (w._slot === undefined) w._slot = (this.slotN = (this.slotN || 0) + 1) % this.FSLOTS;
+        const FO = w._slot * NX; // foam strip offset (in columns)
         for (let i = 0; i < NX; i++) {
           const x = WX0 + i * WDX; const c = Math.round(x - S.COLX0);
           if (c < 0 || c >= S.NCOL || !w.colOk[c]) continue;
@@ -1075,29 +1164,43 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
               if (rnd() < 0.5 * lod) this.spawn(x, Hb * (0.6 + rnd() * 0.6), zc + nz * tipD, -nx * 1.5, 1.5 + rnd(), -nz * 1.5 + 0.3, 1.5 + rnd() * 1.5, 1.6 + rnd(), 1.5, 2, 1.0, 0.6);
             }
           }
-          // ---- rolling whitewater pile at the bore front
-          if (Hw > 0.15) {
-            const n = Hw * (2.6 + w.colDiss[c] * 1.5) * dt * 30 * lod * (age < 2.5 ? 1.0 : 0.6);
+          // ---- rolling whitewater wall
+          if (Hw > 0.12) {
+            const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw);
+            const grow = clamp((age - tImp * 0.7) / 0.35, 0, 1); // the wall builds as the lip lands
+            const top = Hw * (0.95 + 0.15 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
+            const dc = p.wf * 0.25 + 0.1;
+            const Rf = clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow), Rb = 1.2 + 2.4 * Hw;
+            const wc = S.shape(0, H, p.wb, p.wf, p.n, p.nb);
+            for (let q = 0; q < FS; q++) {
+              const th = Math.PI * q / (FS - 1);
+              const cs = Math.cos(th), sn = Math.sin(th);
+              const dd = dc + (cs > 0 ? Rf : Rb) * cs;
+              const we = S.shape(dd, H, p.wb, p.wf, p.n, p.nb);
+              // tumbling lumps travel over the roll (front goes down, top goes forward)
+              const lump = 0.16 * Hw * (Math.sin(x * 1.3 + th * 3.0 - T * 5.0) * 0.6 + Math.sin(x * 0.55 - th * 2.0 + T * 3.1) * 0.4);
+              const prof = cs > 0 ? Math.pow(sn, 0.55) : Math.pow(sn, 1.6);
+              const yy = Math.max(we + 0.05, wc + (top * grow - wc) * prof + lump * sn);
+              const k = (FO + i) * FS + q;
+              fp[k * 3] = x + nx * dd; fp[k * 3 + 1] = yy; fp[k * 3 + 2] = zc + nz * dd;
+              fa[k] = clamp((Hw - 0.12) * 2.2, 0, 1) * (cs < -0.6 ? 1 - (-cs - 0.6) / 0.4 * 0.8 : 1) * Math.min(1, grow * 2);
+              fh[k] = clamp((yy - we) / Math.max(0.3, top), 0, 1);
+            }
+            // a little spray and boil off the top of the roll (most of the volume is the mesh)
+            const n = Hw * 0.7 * dt * 30 * lod * grow;
             for (let q = 0; q < n; q++) {
-              const dd = (rnd() - 0.6) * (1.0 + Hw * 0.7);
-              const hgt = Math.pow(rnd(), 0.8) * Hw * 1.15;
-              this.spawn(x + rnd() - 0.5, hgt, zc + nz * dd,
-                nx * cc * (0.75 + rnd() * 0.3), 0.3 + rnd() * 1.8 * Math.sqrt(Hw), nz * cc * (0.75 + rnd() * 0.3),
-                0.5 + rnd() * 0.8 * Math.min(2.2, Hw), 0.7 + rnd() * 1.1, 0.7, 1, 0.84 + rnd() * 0.16, 1.6);
+              const dd = dc + (rnd() - 0.3) * Rf;
+              this.spawn(x + rnd() - 0.5, top * (0.75 + rnd() * 0.35), zc + nz * dd,
+                nx * cc * (0.8 + rnd() * 0.4), 0.5 + rnd() * 1.6 * Math.sqrt(Hw), nz * cc * (0.8 + rnd() * 0.4),
+                0.25 + rnd() * 0.35 * Math.min(2.2, Hw), 0.5 + rnd() * 0.6, 0.5, 1, 0.9 + rnd() * 0.1, 1.6);
             }
           }
         }
       }
-      // inactive lip columns: collapse onto an active neighbour (no stretched triangles)
-      for (let i = 0; i < NX; i++) {
-        if (la[i * LS] > 0) continue;
-        const src = (i > 0 && la[(i - 1) * LS] > 0) ? i - 1 : (i < NX - 1 && la[(i + 1) * LS] > 0) ? i + 1 : -1;
-        for (let s = 0; s < LS; s++) {
-          const k = i * LS + s;
-          if (src >= 0) { const q = src * LS + s; lp[k * 3] = lp[q * 3]; lp[k * 3 + 1] = lp[q * 3 + 1]; lp[k * 3 + 2] = lp[q * 3 + 2]; }
-          else { lp[k * 3 + 1] = -50; }
-        }
-      }
+      // inactive columns collapse onto the nearest active column of their strip, so every
+      // triangle that touches them is degenerate (no stretched sheets)
+      for (let sl = 0; sl < this.FSLOTS; sl++) collapseStrip(fp, fa, sl * NX, NX, FS, 3);
+      collapseStrip(lp, la, 0, NX, LS, 0);
       // integrate particles
       const P = this.pPos, V = this.pVel;
       let n = this.pCount;
@@ -1124,6 +1227,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       g.setDrawRange(0, n);
       g.attributes.position.needsUpdate = true; g.attributes.aAlpha.needsUpdate = true;
       g.attributes.aSize.needsUpdate = true; g.attributes.aShade.needsUpdate = true;
+      const fg = this.foamGeo.attributes; fg.position.needsUpdate = true; fg.aA.needsUpdate = true; fg.aH.needsUpdate = true;
       this.lipGeo.attributes.position.needsUpdate = true; this.lipGeo.attributes.aA.needsUpdate = true; this.lipGeo.attributes.normal.needsUpdate = true;
     }
     _copyP(src, dst) {
@@ -1238,6 +1342,15 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     m.position.copy(A); _q.setFromUnitVectors(_up, _a.multiplyScalar(1 / len)); m.quaternion.copy(_q);
     m.scale.set(w, len, d);
   }
+  // limb box whose width runs along a given 'across' direction (shoulders, hips)
+  const _m4 = new THREE.Matrix4(), _x = new V3(), _y = new V3(), _z = new V3();
+  function placeLimbAcross(m, A, B, across, w, d) {
+    _y.subVectors(B, A); const len = _y.length() || 1e-3; _y.multiplyScalar(1 / len);
+    _x.copy(across).addScaledVector(_y, -across.dot(_y)); if (_x.lengthSq() < 1e-6) _x.set(1, 0, 0); _x.normalize();
+    _z.crossVectors(_x, _y);
+    _m4.makeBasis(_x, _y, _z); m.quaternion.setFromRotationMatrix(_m4);
+    m.position.copy(A); m.scale.set(w, len, d);
+  }
   // two-bone IK: returns joint position between root A and end B, bending toward hint
   function ik(A, B, l1, l2, hint, out) {
     const d = _b.subVectors(B, A); let dist = d.length();
@@ -1311,7 +1424,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     keys[e.key.toLowerCase()] = true;
     const k = e.key.toLowerCase();
     if (G.mode === 'title' && (k === ' ' || k === 'enter')) { start(); return; }
-    if (k === 'c') { const order = ['follow', 'channel', 'drone', 'beach']; G.cam = order[(order.indexOf(G.cam) + 1) % order.length]; flash('Camera: ' + G.cam, 1); }
+    if (k === 'c') { const order = ['follow', 'chase', 'channel', 'drone', 'beach']; G.cam = order[(order.indexOf(G.cam) + 1) % order.length]; flash('Camera: ' + ({ follow: 'wave face', chase: 'chase', channel: 'channel (long lens)', drone: 'drone', beach: 'beach' })[G.cam], 1); }
     if (k === 'g') { G.stance *= -1; flash(G.stance < 0 ? 'Goofy foot (frontside on this left)' : 'Regular foot (backside on this left)', 1.5); }
     if (k === 'o') { G.assist = !G.assist; flash('Auto pop-up ' + (G.assist ? 'on' : 'off'), 1.2); }
     if (k === 'p' || k === 'escape') G.paused = !G.paused;
@@ -1328,7 +1441,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         if (lb.eta < 7) flash('Too close — pick a wave further out', 1.5); else goWave(list[G.sel]);
       }
     } else if (G.mode === 'paddle' || G.mode === 'waiting') {
-      if (k === ' ' && G.mode === 'paddle') popUp();
+      if (k === ' ' && G.mode === 'paddle' && G.caught) popUp();
       if (k === 'escape' || k === 'backspace') toLineup();
     } else if (G.mode === 'summary' && (k === ' ' || k === 'enter') && G.summaryT > 0.6) toLineup();
   });
@@ -1378,15 +1491,40 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 
   // ---------------------------------------------------------------- per-frame game logic
   const bwI = {};
-  function steerInput() {
-    let s = (keys['arrowright'] || keys['d'] ? 1 : 0) - (keys['arrowleft'] || keys['a'] ? 1 : 0);
-    // Rider-relative: right arrow = lean onto the rider's right rail. When the camera
-    // looks back at the rider, flip so the board turns toward the side pressed on screen.
-    if ((G.cam === 'channel' || G.cam === 'beach') && !window.__apActive) {
-      const cf = new V3(); camera.getWorldDirection(cf);
-      if (cf.x * surfer.fx + cf.z * surfer.fz < -0.2) s = -s;
+  // Camera-relative steering: the arrows say where on screen you want to go
+  // (right = right across the screen, up = into the screen / up the face).
+  // The rider then rolls onto whichever rail turns the board that way.
+  function dirInput() {
+    if (window.__dirInput) return window.__dirInput();
+    const ix = (keys['arrowright'] || keys['d'] ? 1 : 0) - (keys['arrowleft'] || keys['a'] ? 1 : 0);
+    const iy = (keys['arrowup'] || keys['w'] ? 1 : 0) - (keys['arrowdown'] || keys['s'] ? 1 : 0);
+    if (!ix && !iy) return null;
+    const cf = new V3(); camera.getWorldDirection(cf); cf.y = 0; cf.normalize();
+    let x = -cf.z * ix + cf.x * iy, z = cf.x * ix + cf.z * iy;
+    const bw = surfer.info.wave;
+    if (surfer.state === 'ride' && bw && Math.abs(cf.x * bw.dx + cf.z * bw.dz) > 0.5) {
+      // camera looking at (or from behind) the wave: snap screen axes to the wave's own
+      // axes so "right" is exactly along the crest and "up" exactly up the face
+      const tx = bw.dz, tz = -bw.dx;
+      const sx = Math.sign(-cf.z * tx + cf.x * tz) || 1, sy = Math.sign(-(cf.x * bw.dx + cf.z * bw.dz)) || 1;
+      x = sx * tx * ix - sy * bw.dx * iy; z = sx * tz * ix - sy * bw.dz * iy;
     }
-    return s;
+    const l = Math.hypot(x, z) || 1; x /= l; z /= l;
+    // The camera rides along with the wave, so the arrows mean "move this way on the
+    // screen", i.e. relative to the moving wave.  Add the wave's own speed to get the
+    // heading over the water: holding right then trims down the line at the angle that
+    // keeps you in the wave (sin a = c / v) instead of sliding off the back.
+    if (surfer.state === 'ride' && bw) {
+      const v = Math.max(surfer.speed, bw.c * 1.15);
+      x = x * v + bw.dx * bw.c; z = z * v + bw.dz * bw.c; const m = Math.hypot(x, z) || 1; x /= m; z /= m;
+    }
+    return { x, z };
+  }
+  function driveInput() { return window.__driveInput ? window.__driveInput() : !!(keys[' '] || keys['shift']); }
+  function proneSteer(dir) {
+    if (!dir) return 0;
+    const fx = surfer.fx, fz = surfer.fz, rx = -fz, rz = fx;
+    return clamp(Math.atan2(dir.x * rx + dir.z * rz, dir.x * fx + dir.z * fz) * 1.6, -1, 1);
   }
   function updateGame(dt) {
     const sub = 4, h = dt / sub;
@@ -1414,10 +1552,22 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     if (mode === 'wipeout') { updateWipeout(dt); return; }
     const r = G.ride;
     for (let i = 0; i < sub; i++) {
-      const input = { steer: steerInput(), weight: (keys['arrowup'] || keys['w'] ? 1 : 0) - (keys['arrowdown'] || keys['s'] ? 1 : 0) };
+      const dir = dirInput();
+      let input;
+      if (surfer.state === 'ride') input = { dir, drive: driveInput() };
+      else input = { steer: proneSteer(dir) };
       if (surfer.state === 'paddle') {
         surfer.paddling = true;
-        const SP = S.SP; SP.paddle = (keys['arrowup'] || keys['w']) ? 1.9 : 1.55;
+        // you can angle the takeoff, but a paddler can't catch a wave going sideways to it
+        const bw1 = surfer.info.wave || G.wave && { dx: G.wave.colDx[Math.round(surfer.x) - S.COLX0], dz: G.wave.colDz[Math.round(surfer.x) - S.COLX0] };
+        if (bw1) {
+          const base = Math.atan2(bw1.dx, bw1.dz); let rel = surfer.psi - base;
+          rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+          if (Math.abs(rel) > 0.75) surfer.psi = base + Math.sign(rel) * 0.75;
+        }
+        // paddle hard once the wave is close (or when told to)
+        const bw0 = surfer.info.wave; const close = bw0 && bw0.d < bw0.wf + 10;
+        S.SP.paddle = (close || driveInput()) ? 1.9 : 1.55;
       }
       surfer.step(h, ocean, input);
     }
@@ -1454,7 +1604,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         }
       } else G.inTube = false;
       if (surfer.bal > 1) wipeout(Math.abs(surfer.lean) > Math.abs(surfer.leanReq) ? 'Buried the rail — too much lean for your speed' : 'Lost your balance');
-      if (surfer.skid > 3.2) wipeout('Spun out — fins let go');
+      G.skidT = surfer.skid > 3.2 ? (G.skidT || 0) + dt : 0;
+      if (G.skidT > 0.3) wipeout('Spun out — fins let go');
       const atChannel = surfer.x > 36;
       if (bw.d < -0.3 * bw.wb) { if (r.t < 1.5) wipeout('Fell off the back'); else if (atChannel) endRide('Kicked out into the channel', true); else endRide('Pulled out over the back', false); }
       if (atChannel && r.t > 3 && G.mode === 'ride') { flash('Made the channel!', 1.5); }
@@ -1504,47 +1655,78 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   const PP = {}; Object.keys(P).forEach(k => PP[k] = new V3()); // prone pose (for pop-up blend)
   let animT = 0;
   const boardM = new THREE.Matrix4();
-  function poseStanding(out, comp, leanX, fwd, armSwing, flail) {
-    const s = G.stance; // +1 faces +X (regular toeside right)
-    const zF = 0.32, zB = -0.40;
+  // Standing surf stance in the board frame.  comp = knee bend (0 tall .. 1 deep crouch),
+  // tilt = upper-body tilt about the board's long axis relative to the deck (the body stays
+  // more upright than a laid-over board: the knees and ankles angle the rail), fwd = weight
+  // toward the nose, armSwing = arms leading into / out of a turn, flail = losing balance.
+  function poseStanding(out, comp, tilt, fwd, armSwing, flail) {
+    const s = G.stance; // +1 faces +X (toeside = +X)
+    const zF = 0.30, zB = -0.38;
     out.ankF.set(0, 0.10, zF); out.ankB.set(0, 0.10, zB);
-    out.toeF.set(s * 0.13, 0.08, zF + 0.05); out.toeB.set(s * 0.13, 0.08, zB - 0.02);
-    const hipY = 0.97 - comp * 0.42;
-    out.hip.set(s * (0.05 + comp * 0.10) + leanX * 0.22, hipY, (zF + zB) / 2 + fwd * 0.13);
-    out.hipF.copy(out.hip).add(_a.set(0, 0, 0.12)); out.hipB.copy(out.hip).add(_a.set(0, 0, -0.12));
-    const kneeHint = new V3(s * 1, 0.1, 0.25);
-    ik(out.hipF, out.ankF, 0.46, 0.46, kneeHint, out.kneeF);
-    ik(out.hipB, out.ankB, 0.46, 0.46, new V3(s * 1, 0.1, -0.15), out.kneeB);
-    // torso: bends forward toward the facing side with compression, leans with the rail
-    const bend = 0.25 + comp * 0.75;
-    const tl = 0.56;
-    out.chest.copy(out.hip).add(_a.set(s * Math.sin(bend) * tl + leanX * 0.25, Math.cos(bend) * tl, fwd * 0.12 + 0.03));
-    const tw = 0.35; // shoulders open slightly toward the nose
-    out.shF.copy(out.chest).add(_a.set(-s * Math.sin(tw) * 0.19 * 0.3, -0.02, Math.cos(tw) * 0.19));
-    out.shB.copy(out.chest).add(_a.set(s * Math.sin(tw) * 0.19 * 0.3, -0.02, -Math.cos(tw) * 0.19));
-    out.neck.copy(out.chest).add(_a.set(s * 0.04, 0.07, 0.02));
-    out.headC.copy(out.neck).add(_a.set(s * 0.05, 0.16, 0.06));
-    // arms: lead arm forward toward the line, trail arm out back; swing with the turn
+    out.toeF.set(s * 0.13, 0.08, zF + 0.06); out.toeB.set(s * 0.13, 0.08, zB + 0.02);
+    const hipY = 0.93 - comp * 0.40;
+    // hips sit back over the heels a little, chest comes forward over the toes
+    out.hip.set(-s * 0.03, hipY, (zF + zB) / 2 + fwd * 0.12 - 0.01);
+    const bend = 0.18 + comp * 0.50, tl = 0.54;
+    out.chest.copy(out.hip).add(_a.set(s * Math.sin(bend) * tl * 0.7, Math.cos(bend) * tl, fwd * 0.10 + 0.04));
+    // shoulders: along the board, opened a little toward the nose (head turned down the line)
+    const tw = 0.45;
+    out.shF.copy(out.chest).add(_a.set(-s * Math.sin(tw) * 0.18, -0.03, Math.cos(tw) * 0.18));
+    out.shB.copy(out.chest).add(_a.set(s * Math.sin(tw) * 0.18, -0.03, -Math.cos(tw) * 0.18));
+    out.neck.copy(out.chest).add(_a.set(s * 0.03, 0.08, 0.03));
+    out.headC.copy(out.neck).add(_a.set(s * 0.02, 0.15, 0.07));
+    // arms: relaxed and low; the lead hand points down the line at waist height,
+    // the back hand trails near the back hip; both swing with the turn
     const fl = flail;
-    out.haF.copy(out.shF).add(_a.set(s * (0.28 + armSwing * 0.25) + fl * Math.sin(animT * 13) * 0.3, -0.20 + comp * 0.1 + fl * Math.cos(animT * 11) * 0.3, 0.42 - Math.abs(armSwing) * 0.1));
-    out.haB.copy(out.shB).add(_a.set(s * (0.10 - armSwing * 0.35) + fl * Math.cos(animT * 12) * 0.3, -0.30 - Math.max(0, -armSwing * s) * 0.25 + fl * Math.sin(animT * 9) * 0.3, -0.36));
-    ik(out.shF, out.haF, 0.29, 0.28, new V3(0, -1, 0.3), out.elF);
-    ik(out.shB, out.haB, 0.29, 0.28, new V3(0, -1, -0.3), out.elB);
+    out.haF.copy(out.shF).add(_a.set(s * (0.20 + armSwing * 0.20) + fl * Math.sin(animT * 13) * 0.35, -0.38 + comp * 0.12 + Math.abs(armSwing) * 0.10 + fl * (0.3 + Math.cos(animT * 11) * 0.3), 0.30 - Math.abs(armSwing) * 0.06));
+    out.haB.copy(out.shB).add(_a.set(s * (0.12 - armSwing * 0.28) + fl * Math.cos(animT * 12) * 0.35, -0.40 + comp * 0.08 + fl * (0.3 + Math.sin(animT * 9) * 0.3), -0.22 - Math.max(0, -armSwing) * 0.12));
+    // upper-body tilt about the board's long axis, pivoting at the feet
+    if (tilt) {
+      const c = Math.cos(tilt), sn = Math.sin(tilt), y0 = 0.10;
+      for (const k of ['hip', 'chest', 'shF', 'shB', 'neck', 'headC', 'haF', 'haB']) {
+        const p = out[k]; const x = p.x, y = p.y - y0;
+        p.x = x * c - y * sn; p.y = y0 + x * sn + y * c;
+      }
+    }
+    out.hipF.copy(out.hip).add(_a.set(0, 0, 0.12)); out.hipB.copy(out.hip).add(_a.set(0, 0, -0.12));
+    ik(out.hipF, out.ankF, 0.46, 0.46, new V3(s * 1, 0.1, 0.35), out.kneeF);
+    ik(out.hipB, out.ankB, 0.46, 0.46, new V3(s * 1, 0.1, 0.05), out.kneeB);
+    ik(out.shF, out.haF, 0.29, 0.28, new V3(s * 0.3, -1, 0.4), out.elF);
+    ik(out.shB, out.haB, 0.29, 0.28, new V3(s * 0.3, -1, -0.4), out.elB);
+  }
+  // Prone paddling (board frame: +z = nose, +y = up, +x = rider's right).
+  // A crawl stroke: the hand enters the water ahead of the shoulder, pulls straight
+  // back under the board's rail to the hip (this is what drives the board forward),
+  // exits, and recovers forward through the air with a high elbow.
+  const PULL = 0.56; // fraction of the cycle spent pulling under water
+  function strokeHand(ph, side, out) {
+    let u = (ph / (Math.PI * 2)) % 1; if (u < 0) u += 1;
+    const zFront = 0.68, zBack = -0.30;
+    if (u < PULL) { // underwater: front -> back
+      const t = u / PULL, e = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      out.set(side * (0.33 - 0.04 * Math.sin(Math.PI * t)), -0.06 - 0.26 * Math.sin(Math.PI * t), zFront + (zBack - zFront) * e);
+    } else { // recovery through the air: back -> front, arcing up and out
+      const t = (u - PULL) / (1 - PULL), e = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      out.set(side * (0.36 + 0.10 * Math.sin(Math.PI * t)), -0.04 + 0.34 * Math.sin(Math.PI * t), zBack + (zFront - zBack) * e);
+    }
+    return u < PULL;
   }
   function poseProne(out, stroke, paddling) {
     out.hip.set(0, 0.17, -0.42); out.hipF.set(0.1, 0.16, -0.42); out.hipB.set(-0.1, 0.16, -0.42);
-    out.kneeF.set(0.12, 0.13, -0.85); out.kneeB.set(-0.12, 0.13, -0.85);
-    out.ankF.set(0.13, 0.22, -1.25 + Math.sin(stroke * 2) * 0.03); out.ankB.set(-0.13, 0.22, -1.25 - Math.sin(stroke * 2) * 0.03);
-    out.toeF.copy(out.ankF).add(_a.set(0, 0.05, -0.12)); out.toeB.copy(out.ankB).add(_a.set(0, 0.05, -0.12));
-    out.chest.set(0, 0.26, 0.12); out.neck.set(0, 0.31, 0.2); out.headC.set(0, 0.40, 0.34);
-    out.shF.set(0.2, 0.25, 0.1); out.shB.set(-0.2, 0.25, 0.1);
+    out.kneeF.set(0.10, 0.14, -0.86); out.kneeB.set(-0.10, 0.14, -0.86);
+    // feet together and lifted off the tail (no drag)
+    out.ankF.set(0.08, 0.21 + Math.sin(stroke * 2) * 0.02, -1.24); out.ankB.set(-0.08, 0.21 - Math.sin(stroke * 2) * 0.02, -1.24);
+    out.toeF.copy(out.ankF).add(_a.set(0, 0.06, -0.12)); out.toeB.copy(out.ankB).add(_a.set(0, 0.06, -0.12));
+    // chest arched up, head up looking forward; shoulders roll with the stroke
+    const roll = paddling ? Math.sin(stroke) * 0.035 : 0;
+    out.chest.set(0, 0.30, 0.10); out.neck.set(0, 0.37, 0.19); out.headC.set(0, 0.47, 0.30);
+    out.shF.set(0.19, 0.30 - roll, 0.12); out.shB.set(-0.19, 0.30 + roll, 0.12);
     const arm = (sh, ph, side, el, ha) => {
-      if (paddling) {
-        const a = ph % (Math.PI * 2);
-        // recovery over the top, catch forward, pull under the board edge
-        ha.set(side * (0.30 + 0.05 * Math.cos(a)), 0.25 + 0.42 * Math.sin(a) - (Math.sin(a) < 0 ? 0.25 * -Math.sin(a) : 0), 0.1 + 0.55 * Math.cos(a));
-      } else ha.set(side * 0.32, -0.15, 0.25);
-      ik(sh, ha, 0.29, 0.28, new V3(side, 0.5, -0.5), el);
+      let pulling = true;
+      if (paddling) pulling = strokeHand(ph, side, ha);
+      else ha.set(side * 0.30, 0.02, 0.32); // hands on the rails
+      // elbow: out and up on recovery, out and slightly back while pulling
+      ik(sh, ha, 0.29, 0.28, pulling ? new V3(side, 0.6, -0.2) : new V3(side * 0.8, 1, -0.6), el);
     };
     arm(out.shF, stroke, 1, out.elF, out.haF); arm(out.shB, stroke + Math.PI, -1, out.elB, out.haB);
   }
@@ -1588,22 +1770,34 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     body.matrixAutoUpdate = false; body.matrix.copy(boardM);
     // compression from g-load, arm swing from yaw
     const gl = surfer.gn / 9.81;
-    const crouch = (keys['arrowdown'] || keys['s']) ? 0.2 : (keys['arrowup'] || keys['w']) ? -0.05 : 0;
-    smoothComp += (clamp(0.28 + (gl - 1) * 0.55 + Math.abs(surfer.lean) * 0.35 + crouch + (G.inTube ? 0.3 : 0), 0.08, 0.92) - smoothComp) * Math.min(1, dt * 7);
+    const crouch = surfer.drive ? 0.26 : 0;
+    smoothComp += (clamp(0.36 + (gl - 1) * 0.45 + Math.abs(surfer.lean) * 0.35 + crouch + (G.inTube ? 0.3 : 0), 0.08, 0.92) - smoothComp) * Math.min(1, dt * 7);
     smoothSwing += (clamp(surfer.yawRate * 0.45, -1, 1) - smoothSwing) * Math.min(1, dt * 5);
     const flail = clamp((surfer.bal - 0.35) * 1.2, 0, 1);
     const st = surfer.state;
     if (st === 'sit') poseSit(P, animT);
-    else if (st === 'paddle') poseProne(P, animT * (keys['arrowup'] ? 7.5 : 6), surfer.paddling);
+    else if (st === 'paddle') poseProne(P, (G.strokePh = (G.strokePh || 0) + dt * (S.SP.paddle > 1.6 ? 7.2 : 5.6)), surfer.paddling);
     else if (st === 'popup') {
-      poseProne(PP, animT * 6, false);
-      poseStanding(tmpPose, 0.85, 0, 0.3, 0, 0);
-      const k = sstep(0, 1, surfer.stateT / 0.42);
-      for (const n in P) P[n].lerpVectors(PP[n], tmpPose[n], k);
+      // pop-up: press the chest up on straight arms, then snap the feet under in one move
+      const t = surfer.stateT / 0.42;
+      poseProne(PP, 0, false);
+      poseStanding(tmpPose, 0.9, 0, 0.25, 0, 0);
+      const k1 = sstep(0, 0.45, t), k2 = sstep(0.35, 1, t);
+      for (const n in P) P[n].copy(PP[n]);
+      // stage 1: arms extend, chest rises, hips stay low
+      P.chest.y += 0.32 * k1; P.neck.y += 0.34 * k1; P.headC.y += 0.36 * k1; P.shF.y += 0.32 * k1; P.shB.y += 0.32 * k1;
+      P.chest.z -= 0.05 * k1; P.shF.z -= 0.05 * k1; P.shB.z -= 0.05 * k1;
+      P.haF.set(0.27, 0.03, 0.10); P.haB.set(-0.27, 0.03, 0.10);
+      P.hip.y += 0.06 * k1;
+      for (const n in P) P[n].lerp(tmpPose[n], k2);
+      ik(P.shF, P.haF, 0.29, 0.28, new V3(1, 0.2, -1), P.elF); ik(P.shB, P.haB, 0.29, 0.28, new V3(-1, 0.2, -1), P.elB);
+      if (k2 > 0) { ik(P.hipF, P.ankF, 0.46, 0.46, new V3(G.stance, 0.3, 0.6), P.kneeF); ik(P.hipB, P.ankB, 0.46, 0.46, new V3(G.stance, 0.3, 0.2), P.kneeB); }
     } else {
-      // leanX: extra body lean relative to the board (into the turn)
+      // body more upright than the rail: tilt the upper body back by part of the rail angle
+      // (the knees angle the board), plus any balance error the rider is fighting
       const extra = clamp(surfer.leanReq - surfer.lean, -0.4, 0.4);
-      poseStanding(P, smoothComp, Math.sin(extra) * G.stance, (surfer.weight || 0), smoothSwing * -G.stance, flail);
+      const tilt = surfer.lean * 0.55 + extra * 0.6;
+      poseStanding(P, smoothComp, tilt, 0, smoothSwing * G.stance, flail);
     }
     applyPose(P);
     body.visible = true;
@@ -1613,7 +1807,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     placeLimb(L_.thighF, P.kneeF, P.hipF, 0.14, 0.15); placeLimb(L_.thighB, P.kneeB, P.hipB, 0.14, 0.15);
     placeLimb(L_.footF, P.ankF, P.toeF, 0.08, 0.06); placeLimb(L_.footB, P.ankB, P.toeB, 0.08, 0.06);
     placeLimb(L_.pelvis, P.hipB, P.hipF, 0.30, 0.20);
-    placeLimb(L_.torso, P.hip, P.chest, 0.24, 0.36);
+    placeLimbAcross(L_.torso, P.hip, P.chest, _b.subVectors(P.shF, P.shB), 0.36, 0.22);
     placeLimb(L_.uarmF, P.shF, P.elF, 0.09, 0.09); placeLimb(L_.uarmB, P.shB, P.elB, 0.09, 0.09);
     placeLimb(L_.farmF, P.elF, P.haF, 0.075, 0.075); placeLimb(L_.farmB, P.elB, P.haB, 0.075, 0.075);
     placeLimb(L_.neck, P.chest, P.neck, 0.08, 0.08);
@@ -1657,22 +1851,41 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       const list = incomingWaves(); const w = list[G.sel];
       if (w && G.mode === 'lineup') { const c = G.takeX - S.COLX0; wantLook.lerp(new V3(G.takeX, 1, w.colZ[c]), 0.35); }
     } else if (G.mode === 'waiting' || G.mode === 'paddle' || G.mode === 'missed') {
+      // paddle-in: low, from the shoulder on the channel side, looking back at the
+      // wave coming at you; the same family of view as the riding camera
       const w = G.wave; const c = Math.round(surfer.x) - S.COLX0;
-      wantPos = sp.clone().add(new V3(-5, 3.2, 9)); wantLook = new V3(surfer.x + 2, 1.2, w ? Math.min(surfer.z - 4, w.colZ[c] + 2) : surfer.z - 20); k = 2.5;
+      const wn = w ? new V3(w.colDx[c], 0, w.colDz[c]).normalize() : new V3(0, 0, 1);
+      const wt = new V3(wn.z, 0, -wn.x);
+      wantPos = sp.clone().addScaledVector(wn, 5).addScaledVector(wt, 3.2).add(new V3(0, 1.9, 0));
+      wantLook = sp.clone().addScaledVector(wn, -6).addScaledVector(wt, -1).add(new V3(0, 0.8, 0)); k = 2.5; fov = 58;
       if (G.mode === 'paddle' && G.cam !== 'follow') { wantPos = null; }
     }
     if (!wantPos) {
-      // riding (or paddling with a ride camera)
-      const v = new V3(surfer.vx, 0, surfer.vz);
-      const sp2 = v.length();
-      const dir = sp2 > 1.5 ? v.normalize() : new V3(surfer.fx, 0, surfer.fz);
-      // follow camera heading: blend of travel direction and down-the-line
-      const target = dir.clone().multiplyScalar(0.55).add(tng.clone().multiplyScalar(0.45)).normalize();
-      camHead.lerp(target, Math.min(1, dt * 1.6)).normalize();
       if (G.cam === 'follow') {
-        // water-photographer view: in front of the face, a little behind, never inside the whitewater
-        wantPos = sp.clone().addScaledVector(camHead, -4.5).addScaledVector(n, 7.5).add(new V3(0, 2.6, 0));
-        wantLook = sp.clone().addScaledVector(camHead, 3.5).addScaledVector(n, -1).add(new V3(0, 0.9, 0)); k = 3.5; fov = 60;
+        // Face camera: sits out in front of the wave, low (about crest height), slightly
+        // down the line, looking at the face.  It is anchored to the crest line, not to the
+        // rider, so climbing and dropping on the face reads as moving up and down the screen.
+        const H = bw ? Math.max(1.0, bw.H, bw.Hw * 0.8) : 1.5;
+        const dd = bw ? bw.d : 0, wf = bw ? Math.max(1.5, bw.wf) : 3;
+        const crest = sp.clone().addScaledVector(n, -dd); crest.y = 0;
+        // distance from the crest: close enough that the wave fills a third of the frame,
+        // backing off when the rider drops toward the flats
+        const back = Math.max(3.8 + 1.7 * H, dd + 3.5 + H);
+        wantPos = crest.clone().addScaledVector(n, back).addScaledVector(tng, 1.2 + H * 0.4).add(new V3(0, 0.55 + H * 0.45, 0));
+        // look at the face, a little behind the rider so the curl is in frame
+        wantLook = crest.clone().addScaledVector(n, Math.min(wf * 0.3, 1.5)).addScaledVector(tng, -1.0 - H * 0.5).add(new V3(0, H * 0.5, 0));
+        // keep the rider well inside the frame vertically (drop to the flats / climb to the lip)
+        wantLook.addScaledVector(n, clamp(dd - 1.5, -2, 6) * 0.5);
+        k = 2.2; fov = 58;
+        // lead the target by the lag of the smoothing so the rider stays framed at speed
+        const vAl = surfer.vx * tng.x + surfer.vz * tng.z, cc = bw ? bw.c : 5;
+        const lead = tng.clone().multiplyScalar(vAl).addScaledVector(n, cc).multiplyScalar(1 / k);
+        wantPos.add(lead); wantLook.addScaledVector(lead, 1 / 1.5);
+      } else if (G.cam === 'chase') {
+        const v = new V3(surfer.vx, 0, surfer.vz); const dir = v.length() > 1.5 ? v.normalize() : new V3(surfer.fx, 0, surfer.fz);
+        camHead.lerp(dir, Math.min(1, dt * 1.2)).normalize();
+        wantPos = sp.clone().addScaledVector(camHead, -5.5).addScaledVector(n, 1.5).add(new V3(0, 2.2, 0));
+        wantLook = sp.clone().addScaledVector(camHead, 4).add(new V3(0, 0.6, 0)); k = 3; fov = 62;
       } else if (G.cam === 'channel') {
         wantPos = sp.clone().addScaledVector(tng, 20).addScaledVector(n, 10).add(new V3(0, 3.0, 0)); wantPos.y = 3.0;
         wantLook = sp.clone().addScaledVector(tng, -2.5).add(new V3(0, 1.4, 0)); k = 1.5; fov = 26;
@@ -1689,6 +1902,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     camera.position.copy(camPos);
     if (rend.shake > 0) { rend.shake -= dt; camera.position.add(new V3((Math.random() - 0.5) * rend.shake, (Math.random() - 0.5) * rend.shake, 0)); }
     camera.lookAt(camLook);
+    if (window.__camOverride) window.__camOverride(camera, surfer);
     // wave marker
     const lw = G.mode === 'lineup' ? incomingWaves()[G.sel] : (G.mode === 'waiting' ? G.wave : null);
     marker.visible = !!lw;
@@ -1754,7 +1968,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       $('balBar').style.width = clamp(surfer.bal * 100, 0, 100) + '%';
       $('balBar').style.background = surfer.bal > 0.6 ? '#ff4a2a' : surfer.bal > 0.3 ? '#ffb02a' : '#5fe08a';
       $('tube').style.opacity = G.inTube && m === 'ride' ? 1 : 0;
-      const prompt = m === 'paddle' ? (G.caught ? (G.assist ? 'Popping up…' : 'POP UP!  [Space]') : 'Paddling… ↑ paddle harder · ←/→ angle') : '';
+      const prompt = m === 'paddle' ? (G.caught ? (G.assist ? 'Popping up…' : 'POP UP!  [Space]') : 'Paddling… ←/→ angle the takeoff · Space paddle hard') : '';
       $('prompt').textContent = prompt; $('prompt').className = G.caught ? 'hot' : '';
     } else { $('prompt').textContent = ''; $('tube').style.opacity = 0; }
     // popups

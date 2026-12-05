@@ -256,11 +256,11 @@
   function profileParams(H, L, r, age, Hw) {
     // r = H / (gamma*h): 1 at breaking.  Real shoaling waves stand up in the
     // last ~1-2 s: crest peaks, back shortens, front becomes steep and concave.
-    const s = sstep(0.45, 1.0, r);
+    const s = sstep(0.40, 1.0, r);
     const wb = 0.24 * L * (1 - 0.35 * s);
     let wf, n, nb;
     if (age < 0) {
-      n = 2 + 3.2 * s * s;
+      n = 2 + 4.0 * s * Math.sqrt(s);
       nb = 2 + 1.2 * s;
       wf = Math.max(1.05 * H, wb * (1 - 0.86 * s));
     } else {
@@ -282,7 +282,7 @@
       this.spawnZ = -660;
       this.nextSpawn = 0;
       this.queue = []; // upcoming wave heights (break height targets)
-      this.setCount = 0; this.inSet = false; this.H_SET = 2.3;
+      this.setCount = 0; this.inSet = false; this.H_SET = 2.8;
       this.rng = mulberry(12345);
       this.planSchedule();
     }
@@ -427,9 +427,21 @@
         this.lean += (-(input.steer || 0) * 0.15 - this.lean) * dt * 4;
         if (st === 'popup' && this.stateT > 0.42) { this.state = 'ride'; this.stateT = 0; }
       } else if (st === 'ride') {
-        // --- rider lean: damped spring toward commanded rail angle
-        const w = input.weight || 0;
-        const leanT = clamp(input.steer || 0, -1, 1) * SP.leanMax;
+        // --- rider lean: damped spring toward commanded rail angle.
+        // input.dir = desired heading (world x,z): the rider rolls onto the rail that
+        // turns the board toward it.  input.steer is the raw rail command (legacy/autopilot).
+        const w = 0;
+        const drive = input.drive ? 1 : 0;
+        const leanMax = SP.leanMax * (1 + 0.15 * drive);
+        let leanT;
+        if (input.dir) {
+          const dx = input.dir.x, dz = input.dir.z;
+          const err = Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz); // + = target on the right
+          leanT = clamp(err * 1.5 - this.yawRate * 0.18, -leanMax, leanMax);
+          this.steer = clamp(leanT / SP.leanMax, -1, 1);
+        } else if (input.steer !== undefined && input.steer !== 0) {
+          leanT = clamp(input.steer, -1, 1) * leanMax; this.steer = input.steer;
+        } else { leanT = clamp(-this.yawRate * 0.25, -0.3, 0.3); this.steer = 0; }
         const k = SP.leanW * SP.leanW, c = 2 * SP.leanZ * SP.leanW;
         const la = k * (leanT - this.lean) - c * this.leanV;
         this.leanV += la * dt; this.lean += this.leanV * dt;
@@ -437,24 +449,30 @@
         // pumping: active unweight/weight cycles on a sloped face add energy
         this.pumpT = this.pumpT * Math.exp(-dt * 2.5) + Math.abs(this.leanV) * dt;
         const pump = clamp(this.pumpT, 0, 1.2) * Math.min(1, this.slope * 1.6) * 1.1;
-        // --- planing drag along the board
-        const trim = w > 0 ? 1 - 0.18 * w : 1 + 1.6 * -w; // weight forward = trim, back = stall
+        // --- planing drag along the board (driving = knees bent, slightly more wetted area)
+        const trim = 1 + 0.12 * drive;
         const dragF = -(SP.cdQ * trim * vf * Math.abs(vf) + SP.cdL * trim * vf) - (Math.abs(vf) < 2.2 ? 0.8 * vf : 0);
         const railS = Math.sin(Math.abs(this.lean));
-        // --- lateral grip
-        const aGrip = SP.mu * gn * (0.45 + 0.75 * railS);
+        // --- lateral grip (compressing = more load through the fins)
+        // on a steep face the rider sets the uphill rail without thinking about it
+        const railHold = Math.max(railS, Math.min(0.75, this.slope * 0.8));
+        const aGrip = SP.mu * gn * (0.45 + 0.75 * railHold) * (1 + 0.22 * drive);
         let aLat = -SP.kLat * vs;
         this.skid = 0;
         if (Math.abs(aLat) > aGrip) { this.skid = (Math.abs(aLat) - aGrip) / aGrip; aLat = Math.sign(aLat) * aGrip; }
         // induced drag of a loaded rail + spray loss when skidding
         const induced = -Math.abs(aLat) * 0.05 * Math.sign(vf) - this.skid * 0.6 * Math.sign(vf);
-        const aF = dragF + induced + pump * Math.sign(vf || 1);
+        // driving through a loaded turn converts g-load into speed (rider extends out of it)
+        const driveGain = drive * clamp((this.gn - g) / g, 0, 1.2) * railS * 1.6;
+        const aF = dragF + induced + pump * Math.sign(vf || 1) + driveGain * Math.sign(vf || 1);
         ax += aF * fx + aLat * rx; az += aF * fz + aLat * rz;
-        // --- yaw: carve + back-foot pivot
+        // --- yaw: coordinated carve.  The rider balances over the rail, so the turn
+        // radius is what the lean can hold at this speed (R = v^2 / (gn tan lean)),
+        // but never tighter than the rail line allows (R0 / sin lean).  Fast = wide arcs.
         const v = Math.abs(vf);
-        let wc = v * Math.sin(this.lean) / SP.R0;
-        const pivot = (w < 0 ? -w : 0) * Math.sign(this.lean) * Math.min(1, Math.abs(this.lean) * 2) * 2.2 / (1 + v / 5);
-        let wcmd = wc + pivot;
+        const sl = Math.sin(this.lean), tl = Math.tan(clamp(this.lean, -1.2, 1.2));
+        const wCoord = gn * tl / Math.max(2.5, v), wGeo = v * sl / (SP.R0 * (1 - 0.15 * drive));
+        let wcmd = Math.abs(wCoord) < Math.abs(wGeo) ? wCoord : wGeo;
         // grip-limited: the board cannot turn harder than the rail holds
         const wmax = aGrip / Math.max(1, v) * 1.15;
         if (Math.abs(wcmd) > wmax) { this.skid = Math.max(this.skid, (Math.abs(wcmd) - wmax) / wmax * 0.5); wcmd = Math.sign(wcmd) * wmax; }
@@ -463,10 +481,11 @@
         this.alat = v * this.yawRate;
         this.leanReq = Math.atan2(this.alat, gn);
         const err = Math.abs(this.lean - this.leanReq) - SP.balTol;
-        this.bal = clamp(this.bal + (err > 0 ? err * 3.2 : -0.9) * dt, 0, 1.5);
+        this.bal = clamp(this.bal + (err > 0 ? err * 2.4 : -0.9) * dt, 0, 1.5);
         if (this.skid > 1.6) this.bal += this.skid * dt * 1.5;
         this.spray = Math.abs(aLat) * railS * v / 40 + this.skid * 0.5;
-        this.weight = w; this.steer = input.steer || 0;
+        this.drive = drive;
+        this.weight = w;
       }
       // integrate
       this.vx += ax * dt; this.vz += az * dt;

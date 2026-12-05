@@ -11,6 +11,8 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
   await page.goto('http://localhost:8123/'+(opts.page||'index.html'));
   await page.waitForFunction(()=>window.__frames>3,{timeout:120000});
   if(opts.title){ await page.screenshot({path:opts.title}); }
+  if(opts.side) await page.evaluate((side)=>{ window.__camOverride=(c,s)=>{ const r=+side; const rx=-s.fz, rz=s.fx; const D=Math.abs(r); const sg=Math.sign(r); c.position.set(s.x+rx*sg*D+s.fx*0.3, s.y+0.3+D*0.25, s.z+rz*sg*D+s.fz*0.3); c.lookAt(s.x+s.fx*0.1, s.y+(s.state==="ride"?0.7:0.15), s.z+s.fz*0.1); }; },opts.side);
+  if(opts.px) await page.evaluate((px)=>{ window.__rend.px=+px; window.__rend.resize(); },opts.px);
   await page.evaluate((o)=>{ window.__start(); window.__G.cam=o.cam||'follow'; if(o.stance) window.__G.stance=+o.stance; if(o.assist==='0') window.__G.assist=false; },opts);
   await page.waitForTimeout(+(o_wait=opts.wait||800));
   if(opts.lineup){ await page.screenshot({path:opts.lineup}); }
@@ -22,32 +24,32 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
     if(!go()){ const iv=setInterval(()=>{ if(go()) clearInterval(iv); },100); }
     // autopilot: writes keys each frame
     const K=window.__keys; window.__apActive=true;
-    function ap(){
+    // autopilot: picks a heading on the face (speed-matched angle plus a correction toward
+    // a target height on the face) and feeds it through the same camera-free heading input
+    if(o.keys==='1'){ // drive with real key state: hold right, alternate up/down on the face
+      window.__apActive=false; const K=window.__keys; setInterval(()=>{ const G=window.__G; const t=G.ride?G.ride.t:0; if(G.mode!=='ride'){K['arrowright']=K['arrowup']=K['arrowdown']=false; return;} K['arrowright']=true; const ph=(t%2.0)/2.0; K['arrowup']=ph<0.3; K['arrowdown']=ph>=0.5&&ph<0.8; },30); return; }
+    window.__dirInput=()=>{
       const sf=window.__surfer, bw=sf.info.wave;
-      for(const k of ['arrowleft','arrowright','arrowup','arrowdown']) K[k]=false;
-      if(sf.state==='ride' && bw && o.noap!=='1'){
-        const nx=bw.dx,nz=bw.dz, tx=nz,tz=-nx; const dStar=(+(o.dstar||0.42))*bw.wf;
-        if(sf._pd===undefined)sf._pd=bw.d; const dd=(bw.d-sf._pd)*60; sf._pd=bw.d;
-        const kd=+(o.kd||1.4), kv=+(o.kv||0.25); let beta=Math.asin(Math.max(0,Math.min(1,bw.c/Math.max(sf.speed,0.1))))+kd*(dStar-bw.d)/bw.wf-kv*dd;
-        beta=Math.max(-0.9,Math.min(1.4,beta));
-        const hx=tx*Math.cos(beta)+nx*Math.sin(beta), hz=tz*Math.cos(beta)+nz*Math.sin(beta);
-        const fx=sf.fx,fz=sf.fz; const hr=-hx*fz+hz*fx, hf=hx*fx+hz*fz; const err=Math.atan2(hr,hf);
-        const steer=err*(+(o.ks||2.2)); if(steer>0.25) K['arrowright']=true; else if(steer<-0.25) K['arrowleft']=true;
-        K['arrowup']=true;
-      }
-      requestAnimationFrame(ap);
-    } ap();
+      if(sf.state!=='ride' || !bw || o.noap==='1') return null;
+      const nx=bw.dx,nz=bw.dz, tx=nz,tz=-nx; const dStar=(+(o.dstar||0.42))*bw.wf;
+      const dd=(sf.vx*nx+sf.vz*nz)-bw.c;
+      const kd=+(o.kd||1.4), kv=+(o.kv||0.25);
+      let beta=Math.asin(Math.max(0,Math.min(1,bw.c/Math.max(sf.speed,0.1))))+kd*(dStar-bw.d)/bw.wf-kv*dd;
+      if(o.turns==='1'){ const ph=(window.__G.ride.t%2.4)/2.4; beta += ph<0.5? 0.9 : -0.9; }
+      beta=Math.max(-0.9,Math.min(1.4,beta));
+      return {x:tx*Math.cos(beta)+nx*Math.sin(beta), z:tz*Math.cos(beta)+nz*Math.sin(beta)};
+    };
   },opts);
   const shots=(opts.shots||'').split(',').filter(Boolean).map(Number);
   let si=0; const t0=Date.now(); let lastMode='';
   while(Date.now()-t0 < +(opts.timeout||150000)){
-    const st=await page.evaluate(()=>({m:window.__G.mode, rt:window.__G.ride?window.__G.ride.t:0, perf:window.__perf, msg:window.__G.msg, x:window.__surfer.x, v:window.__surfer.speed, st:window.__surfer.state}));
+    const st=await page.evaluate(()=>({m:window.__G.mode, rt:window.__G.ride?window.__G.ride.t:0, perf:window.__perf, msg:window.__G.msg, x:window.__surfer.x, v:window.__surfer.speed, st:window.__surfer.state, pt:window.__surfer.stateT}));
     if(opts.race && st.m==='ride'){ const rc=await page.evaluate(()=>{const w=window.__G.wave; let bx=-99; for(let x=-10;x<70;x++){const c=x-SurfPhys.COLX0; if(w.colAge[c]>=0 && w.colAge[c]<3) bx=Math.max(bx,x);} const s=window.__surfer; return {bx, x:s.x, v:s.speed, d:s.info.wave&&s.info.wave.d/s.info.wave.wf};}); console.log('race t',st.rt.toFixed(1),'rider x',rc.x.toFixed(1),'break x',rc.bx,'v',rc.v.toFixed(1),'u',rc.d&&rc.d.toFixed(2)); }
     if(st.m!==lastMode){ console.log('mode',st.m,'rt',st.rt.toFixed(2),'x',st.x.toFixed(1),'msg',st.msg, JSON.stringify(st.perf)); lastMode=st.m; }
     if(si<shots.length){
       const s=shots[si];
-      const hit = s<0 ? (st.m==='paddle' && -s<=1) : (st.m==='ride' && st.rt>=s);
-      if(hit){ if(opts.hide){ await page.evaluate((h)=>{ const R=window.__rend; for(const n of h.split('+')){ if(n==='points')R.points.visible=false; if(n==='lip')R.lipGeo&&(R.scene.children.find(c=>c.geometry===R.lipGeo).visible=false); if(n==='water')R.water.visible=false; } },opts.hide); await page.waitForTimeout(100);} await page.screenshot({path:`${opts.out||'/tmp/p'}_${si}.png`}); console.log('shot',si,'rt',st.rt.toFixed(2)); si++; }
+      const hit = s<0 ? (st.m==='paddle' && st.pt >= -s-1) : (st.m==='ride' && st.rt>=s);
+      if(hit){ if(opts.hide){ await page.evaluate((h)=>{ const R=window.__rend; for(const n of h.split('+')){ if(n==='points')R.points.visible=false; if(n==='lip')R.lipGeo&&(R.scene.children.find(c=>c.geometry===R.lipGeo).visible=false); if(n==='water')R.water.visible=false; } },opts.hide); await page.waitForTimeout(100);} if(opts.crop){ await page.screenshot({path:`${opts.out||'/tmp/p'}_${si}.png`, clip: await page.evaluate(()=>{ const s=window.__surfer, c=window.__rend.camera; const v=new THREE.Vector3(s.x,s.y+0.6,s.z).project(c); const W=innerWidth,H=innerHeight; const x=(v.x+1)/2*W, y=(1-v.y)/2*H; return {x:Math.max(0,Math.min(W-320,x-160)), y:Math.max(0,Math.min(H-240,y-120)), width:320, height:240}; })}); } else await page.screenshot({path:`${opts.out||'/tmp/p'}_${si}.png`}); console.log('shot',si,'rt',st.rt.toFixed(2)); si++; }
     }
     if(st.m==='summary'){ await page.waitForTimeout(400); await page.screenshot({path:`${opts.out||'/tmp/p'}_sum.png`}); break; }
     await page.waitForTimeout(60);

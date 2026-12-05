@@ -78,24 +78,25 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <p>Swell (13 s period) is spawned 700 m offshore in sets of 4-7 waves with lulls between. Each crest is a line whose every point moves at the local linear-wave speed for the depth under it, so it refracts (Snell) around the reef. Wave energy flux is conserved along the crest, which gives shoaling and the focusing at the peak.</p>
   <p>A column breaks when its height passes about 0.8-1.0 x the depth (steeper reef = higher index). The Iribarren number at that moment decides how hard the lip throws. The angled ledge makes the break peel toward the channel at about 7 m/s for roughly 11 s.</p>
   <h3>How the board works</h3>
-  <p>Gravity pulls you down the moving face. Fins resist sideways slip, so the board carves on its rail: turn radius shrinks as you lay the rail over, but only if you have the speed to hold the lean. Too much lean for your speed, or too little, drains the balance bar. Weight forward trims, weight back pivots and stalls.</p>
+  <p>Gravity pulls you down the moving face. Fins resist sideways slip, so the board carves on its rail. You balance over the rail, so the turn radius is what your lean can hold at your speed (R = v&sup2; / g tan&theta;): slow turns are tight, fast turns are long arcs, and the rail can't bite tighter than its own curve. Lay it over harder than the fins can hold and the tail slides (spray, lost speed, spin-out).</p>
+  <p>The arrows say where you want to go on the screen, and the camera rides along with the wave. Your rider rolls onto whichever rail turns the board that way, with the lag of a real body. Holding <kbd>→</kbd> trims down the line at the angle that keeps you in the wave; add <kbd>↓</kbd> to drop to the bottom, then <kbd>↑</kbd> to drive back up the face.</p>
   <h3>Keys</h3>
-  <p><kbd>←</kbd><kbd>→</kbd> lean on a rail · <kbd>↑</kbd> weight forward / paddle hard · <kbd>↓</kbd> weight back · <kbd>Space</kbd> pop up · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
+  <p><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> where to go on screen (paddling: angle the takeoff) · hold <kbd>Space</kbd> drive (knees bent: more grip, tighter rail, speed out of loaded turns; while paddling: paddle hard / pop up) · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
 </div>
 <div id="title"><div class="card panel">
   <h1>Reef Pass</h1>
   <p>A left-hand reef pass off a small island. Pick a wave from the set, get planked into position, paddle in, and draw lines with your rail all the way to the channel.</p>
   <div class="keys">
     <div><kbd>↑</kbd><kbd>↓</kbd> choose wave, <kbd>Space</kbd> go</div>
-    <div><kbd>←</kbd><kbd>→</kbd> lean onto a rail</div>
-    <div><kbd>↑</kbd> weight forward · <kbd>↓</kbd> back</div>
+    <div><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> point where you want to go on the wave</div>
+    <div>hold <kbd>Space</kbd> drive through the turn</div>
     <div><kbd>C</kbd> camera · <kbd>H</kbd> physics notes</div>
   </div>
-  <p style="opacity:.75;font-size:13px">Turns need speed: lay the rail down in the pit, ride up the face, redirect. Don't get caught by the lip.</p>
+  <p style="opacity:.75;font-size:13px">Hold → to trim down the line. Drop to the bottom (↓), drive up the face (↑), and redirect under the lip. Don't get caught by the whitewater.</p>
   <button id="startBtn">Paddle out</button>
 </div></div>
-<div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⏎</button></div></div>
-<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v1</div><div id="stats"></div>
+<div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⤓</button></div></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v2</div><div id="stats"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <!--PHYSICS--><!--RENDER--><!--GAME-->
 </body></html>

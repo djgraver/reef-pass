@@ -84,6 +84,15 @@
     m.position.copy(A); _q.setFromUnitVectors(_up, _a.multiplyScalar(1 / len)); m.quaternion.copy(_q);
     m.scale.set(w, len, d);
   }
+  // limb box whose width runs along a given 'across' direction (shoulders, hips)
+  const _m4 = new THREE.Matrix4(), _x = new V3(), _y = new V3(), _z = new V3();
+  function placeLimbAcross(m, A, B, across, w, d) {
+    _y.subVectors(B, A); const len = _y.length() || 1e-3; _y.multiplyScalar(1 / len);
+    _x.copy(across).addScaledVector(_y, -across.dot(_y)); if (_x.lengthSq() < 1e-6) _x.set(1, 0, 0); _x.normalize();
+    _z.crossVectors(_x, _y);
+    _m4.makeBasis(_x, _y, _z); m.quaternion.setFromRotationMatrix(_m4);
+    m.position.copy(A); m.scale.set(w, len, d);
+  }
   // two-bone IK: returns joint position between root A and end B, bending toward hint
   function ik(A, B, l1, l2, hint, out) {
     const d = _b.subVectors(B, A); let dist = d.length();
@@ -157,7 +166,7 @@
     keys[e.key.toLowerCase()] = true;
     const k = e.key.toLowerCase();
     if (G.mode === 'title' && (k === ' ' || k === 'enter')) { start(); return; }
-    if (k === 'c') { const order = ['follow', 'channel', 'drone', 'beach']; G.cam = order[(order.indexOf(G.cam) + 1) % order.length]; flash('Camera: ' + G.cam, 1); }
+    if (k === 'c') { const order = ['follow', 'chase', 'channel', 'drone', 'beach']; G.cam = order[(order.indexOf(G.cam) + 1) % order.length]; flash('Camera: ' + ({ follow: 'wave face', chase: 'chase', channel: 'channel (long lens)', drone: 'drone', beach: 'beach' })[G.cam], 1); }
     if (k === 'g') { G.stance *= -1; flash(G.stance < 0 ? 'Goofy foot (frontside on this left)' : 'Regular foot (backside on this left)', 1.5); }
     if (k === 'o') { G.assist = !G.assist; flash('Auto pop-up ' + (G.assist ? 'on' : 'off'), 1.2); }
     if (k === 'p' || k === 'escape') G.paused = !G.paused;
@@ -174,7 +183,7 @@
         if (lb.eta < 7) flash('Too close — pick a wave further out', 1.5); else goWave(list[G.sel]);
       }
     } else if (G.mode === 'paddle' || G.mode === 'waiting') {
-      if (k === ' ' && G.mode === 'paddle') popUp();
+      if (k === ' ' && G.mode === 'paddle' && G.caught) popUp();
       if (k === 'escape' || k === 'backspace') toLineup();
     } else if (G.mode === 'summary' && (k === ' ' || k === 'enter') && G.summaryT > 0.6) toLineup();
   });
@@ -224,15 +233,40 @@
 
   // ---------------------------------------------------------------- per-frame game logic
   const bwI = {};
-  function steerInput() {
-    let s = (keys['arrowright'] || keys['d'] ? 1 : 0) - (keys['arrowleft'] || keys['a'] ? 1 : 0);
-    // Rider-relative: right arrow = lean onto the rider's right rail. When the camera
-    // looks back at the rider, flip so the board turns toward the side pressed on screen.
-    if ((G.cam === 'channel' || G.cam === 'beach') && !window.__apActive) {
-      const cf = new V3(); camera.getWorldDirection(cf);
-      if (cf.x * surfer.fx + cf.z * surfer.fz < -0.2) s = -s;
+  // Camera-relative steering: the arrows say where on screen you want to go
+  // (right = right across the screen, up = into the screen / up the face).
+  // The rider then rolls onto whichever rail turns the board that way.
+  function dirInput() {
+    if (window.__dirInput) return window.__dirInput();
+    const ix = (keys['arrowright'] || keys['d'] ? 1 : 0) - (keys['arrowleft'] || keys['a'] ? 1 : 0);
+    const iy = (keys['arrowup'] || keys['w'] ? 1 : 0) - (keys['arrowdown'] || keys['s'] ? 1 : 0);
+    if (!ix && !iy) return null;
+    const cf = new V3(); camera.getWorldDirection(cf); cf.y = 0; cf.normalize();
+    let x = -cf.z * ix + cf.x * iy, z = cf.x * ix + cf.z * iy;
+    const bw = surfer.info.wave;
+    if (surfer.state === 'ride' && bw && Math.abs(cf.x * bw.dx + cf.z * bw.dz) > 0.5) {
+      // camera looking at (or from behind) the wave: snap screen axes to the wave's own
+      // axes so "right" is exactly along the crest and "up" exactly up the face
+      const tx = bw.dz, tz = -bw.dx;
+      const sx = Math.sign(-cf.z * tx + cf.x * tz) || 1, sy = Math.sign(-(cf.x * bw.dx + cf.z * bw.dz)) || 1;
+      x = sx * tx * ix - sy * bw.dx * iy; z = sx * tz * ix - sy * bw.dz * iy;
     }
-    return s;
+    const l = Math.hypot(x, z) || 1; x /= l; z /= l;
+    // The camera rides along with the wave, so the arrows mean "move this way on the
+    // screen", i.e. relative to the moving wave.  Add the wave's own speed to get the
+    // heading over the water: holding right then trims down the line at the angle that
+    // keeps you in the wave (sin a = c / v) instead of sliding off the back.
+    if (surfer.state === 'ride' && bw) {
+      const v = Math.max(surfer.speed, bw.c * 1.15);
+      x = x * v + bw.dx * bw.c; z = z * v + bw.dz * bw.c; const m = Math.hypot(x, z) || 1; x /= m; z /= m;
+    }
+    return { x, z };
+  }
+  function driveInput() { return window.__driveInput ? window.__driveInput() : !!(keys[' '] || keys['shift']); }
+  function proneSteer(dir) {
+    if (!dir) return 0;
+    const fx = surfer.fx, fz = surfer.fz, rx = -fz, rz = fx;
+    return clamp(Math.atan2(dir.x * rx + dir.z * rz, dir.x * fx + dir.z * fz) * 1.6, -1, 1);
   }
   function updateGame(dt) {
     const sub = 4, h = dt / sub;
@@ -260,10 +294,22 @@
     if (mode === 'wipeout') { updateWipeout(dt); return; }
     const r = G.ride;
     for (let i = 0; i < sub; i++) {
-      const input = { steer: steerInput(), weight: (keys['arrowup'] || keys['w'] ? 1 : 0) - (keys['arrowdown'] || keys['s'] ? 1 : 0) };
+      const dir = dirInput();
+      let input;
+      if (surfer.state === 'ride') input = { dir, drive: driveInput() };
+      else input = { steer: proneSteer(dir) };
       if (surfer.state === 'paddle') {
         surfer.paddling = true;
-        const SP = S.SP; SP.paddle = (keys['arrowup'] || keys['w']) ? 1.9 : 1.55;
+        // you can angle the takeoff, but a paddler can't catch a wave going sideways to it
+        const bw1 = surfer.info.wave || G.wave && { dx: G.wave.colDx[Math.round(surfer.x) - S.COLX0], dz: G.wave.colDz[Math.round(surfer.x) - S.COLX0] };
+        if (bw1) {
+          const base = Math.atan2(bw1.dx, bw1.dz); let rel = surfer.psi - base;
+          rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+          if (Math.abs(rel) > 0.75) surfer.psi = base + Math.sign(rel) * 0.75;
+        }
+        // paddle hard once the wave is close (or when told to)
+        const bw0 = surfer.info.wave; const close = bw0 && bw0.d < bw0.wf + 10;
+        S.SP.paddle = (close || driveInput()) ? 1.9 : 1.55;
       }
       surfer.step(h, ocean, input);
     }
@@ -300,7 +346,8 @@
         }
       } else G.inTube = false;
       if (surfer.bal > 1) wipeout(Math.abs(surfer.lean) > Math.abs(surfer.leanReq) ? 'Buried the rail — too much lean for your speed' : 'Lost your balance');
-      if (surfer.skid > 3.2) wipeout('Spun out — fins let go');
+      G.skidT = surfer.skid > 3.2 ? (G.skidT || 0) + dt : 0;
+      if (G.skidT > 0.3) wipeout('Spun out — fins let go');
       const atChannel = surfer.x > 36;
       if (bw.d < -0.3 * bw.wb) { if (r.t < 1.5) wipeout('Fell off the back'); else if (atChannel) endRide('Kicked out into the channel', true); else endRide('Pulled out over the back', false); }
       if (atChannel && r.t > 3 && G.mode === 'ride') { flash('Made the channel!', 1.5); }
@@ -350,47 +397,78 @@
   const PP = {}; Object.keys(P).forEach(k => PP[k] = new V3()); // prone pose (for pop-up blend)
   let animT = 0;
   const boardM = new THREE.Matrix4();
-  function poseStanding(out, comp, leanX, fwd, armSwing, flail) {
-    const s = G.stance; // +1 faces +X (regular toeside right)
-    const zF = 0.32, zB = -0.40;
+  // Standing surf stance in the board frame.  comp = knee bend (0 tall .. 1 deep crouch),
+  // tilt = upper-body tilt about the board's long axis relative to the deck (the body stays
+  // more upright than a laid-over board: the knees and ankles angle the rail), fwd = weight
+  // toward the nose, armSwing = arms leading into / out of a turn, flail = losing balance.
+  function poseStanding(out, comp, tilt, fwd, armSwing, flail) {
+    const s = G.stance; // +1 faces +X (toeside = +X)
+    const zF = 0.30, zB = -0.38;
     out.ankF.set(0, 0.10, zF); out.ankB.set(0, 0.10, zB);
-    out.toeF.set(s * 0.13, 0.08, zF + 0.05); out.toeB.set(s * 0.13, 0.08, zB - 0.02);
-    const hipY = 0.97 - comp * 0.42;
-    out.hip.set(s * (0.05 + comp * 0.10) + leanX * 0.22, hipY, (zF + zB) / 2 + fwd * 0.13);
-    out.hipF.copy(out.hip).add(_a.set(0, 0, 0.12)); out.hipB.copy(out.hip).add(_a.set(0, 0, -0.12));
-    const kneeHint = new V3(s * 1, 0.1, 0.25);
-    ik(out.hipF, out.ankF, 0.46, 0.46, kneeHint, out.kneeF);
-    ik(out.hipB, out.ankB, 0.46, 0.46, new V3(s * 1, 0.1, -0.15), out.kneeB);
-    // torso: bends forward toward the facing side with compression, leans with the rail
-    const bend = 0.25 + comp * 0.75;
-    const tl = 0.56;
-    out.chest.copy(out.hip).add(_a.set(s * Math.sin(bend) * tl + leanX * 0.25, Math.cos(bend) * tl, fwd * 0.12 + 0.03));
-    const tw = 0.35; // shoulders open slightly toward the nose
-    out.shF.copy(out.chest).add(_a.set(-s * Math.sin(tw) * 0.19 * 0.3, -0.02, Math.cos(tw) * 0.19));
-    out.shB.copy(out.chest).add(_a.set(s * Math.sin(tw) * 0.19 * 0.3, -0.02, -Math.cos(tw) * 0.19));
-    out.neck.copy(out.chest).add(_a.set(s * 0.04, 0.07, 0.02));
-    out.headC.copy(out.neck).add(_a.set(s * 0.05, 0.16, 0.06));
-    // arms: lead arm forward toward the line, trail arm out back; swing with the turn
+    out.toeF.set(s * 0.13, 0.08, zF + 0.06); out.toeB.set(s * 0.13, 0.08, zB + 0.02);
+    const hipY = 0.93 - comp * 0.40;
+    // hips sit back over the heels a little, chest comes forward over the toes
+    out.hip.set(-s * 0.03, hipY, (zF + zB) / 2 + fwd * 0.12 - 0.01);
+    const bend = 0.18 + comp * 0.50, tl = 0.54;
+    out.chest.copy(out.hip).add(_a.set(s * Math.sin(bend) * tl * 0.7, Math.cos(bend) * tl, fwd * 0.10 + 0.04));
+    // shoulders: along the board, opened a little toward the nose (head turned down the line)
+    const tw = 0.45;
+    out.shF.copy(out.chest).add(_a.set(-s * Math.sin(tw) * 0.18, -0.03, Math.cos(tw) * 0.18));
+    out.shB.copy(out.chest).add(_a.set(s * Math.sin(tw) * 0.18, -0.03, -Math.cos(tw) * 0.18));
+    out.neck.copy(out.chest).add(_a.set(s * 0.03, 0.08, 0.03));
+    out.headC.copy(out.neck).add(_a.set(s * 0.02, 0.15, 0.07));
+    // arms: relaxed and low; the lead hand points down the line at waist height,
+    // the back hand trails near the back hip; both swing with the turn
     const fl = flail;
-    out.haF.copy(out.shF).add(_a.set(s * (0.28 + armSwing * 0.25) + fl * Math.sin(animT * 13) * 0.3, -0.20 + comp * 0.1 + fl * Math.cos(animT * 11) * 0.3, 0.42 - Math.abs(armSwing) * 0.1));
-    out.haB.copy(out.shB).add(_a.set(s * (0.10 - armSwing * 0.35) + fl * Math.cos(animT * 12) * 0.3, -0.30 - Math.max(0, -armSwing * s) * 0.25 + fl * Math.sin(animT * 9) * 0.3, -0.36));
-    ik(out.shF, out.haF, 0.29, 0.28, new V3(0, -1, 0.3), out.elF);
-    ik(out.shB, out.haB, 0.29, 0.28, new V3(0, -1, -0.3), out.elB);
+    out.haF.copy(out.shF).add(_a.set(s * (0.20 + armSwing * 0.20) + fl * Math.sin(animT * 13) * 0.35, -0.38 + comp * 0.12 + Math.abs(armSwing) * 0.10 + fl * (0.3 + Math.cos(animT * 11) * 0.3), 0.30 - Math.abs(armSwing) * 0.06));
+    out.haB.copy(out.shB).add(_a.set(s * (0.12 - armSwing * 0.28) + fl * Math.cos(animT * 12) * 0.35, -0.40 + comp * 0.08 + fl * (0.3 + Math.sin(animT * 9) * 0.3), -0.22 - Math.max(0, -armSwing) * 0.12));
+    // upper-body tilt about the board's long axis, pivoting at the feet
+    if (tilt) {
+      const c = Math.cos(tilt), sn = Math.sin(tilt), y0 = 0.10;
+      for (const k of ['hip', 'chest', 'shF', 'shB', 'neck', 'headC', 'haF', 'haB']) {
+        const p = out[k]; const x = p.x, y = p.y - y0;
+        p.x = x * c - y * sn; p.y = y0 + x * sn + y * c;
+      }
+    }
+    out.hipF.copy(out.hip).add(_a.set(0, 0, 0.12)); out.hipB.copy(out.hip).add(_a.set(0, 0, -0.12));
+    ik(out.hipF, out.ankF, 0.46, 0.46, new V3(s * 1, 0.1, 0.35), out.kneeF);
+    ik(out.hipB, out.ankB, 0.46, 0.46, new V3(s * 1, 0.1, 0.05), out.kneeB);
+    ik(out.shF, out.haF, 0.29, 0.28, new V3(s * 0.3, -1, 0.4), out.elF);
+    ik(out.shB, out.haB, 0.29, 0.28, new V3(s * 0.3, -1, -0.4), out.elB);
+  }
+  // Prone paddling (board frame: +z = nose, +y = up, +x = rider's right).
+  // A crawl stroke: the hand enters the water ahead of the shoulder, pulls straight
+  // back under the board's rail to the hip (this is what drives the board forward),
+  // exits, and recovers forward through the air with a high elbow.
+  const PULL = 0.56; // fraction of the cycle spent pulling under water
+  function strokeHand(ph, side, out) {
+    let u = (ph / (Math.PI * 2)) % 1; if (u < 0) u += 1;
+    const zFront = 0.68, zBack = -0.30;
+    if (u < PULL) { // underwater: front -> back
+      const t = u / PULL, e = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      out.set(side * (0.33 - 0.04 * Math.sin(Math.PI * t)), -0.06 - 0.26 * Math.sin(Math.PI * t), zFront + (zBack - zFront) * e);
+    } else { // recovery through the air: back -> front, arcing up and out
+      const t = (u - PULL) / (1 - PULL), e = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      out.set(side * (0.36 + 0.10 * Math.sin(Math.PI * t)), -0.04 + 0.34 * Math.sin(Math.PI * t), zBack + (zFront - zBack) * e);
+    }
+    return u < PULL;
   }
   function poseProne(out, stroke, paddling) {
     out.hip.set(0, 0.17, -0.42); out.hipF.set(0.1, 0.16, -0.42); out.hipB.set(-0.1, 0.16, -0.42);
-    out.kneeF.set(0.12, 0.13, -0.85); out.kneeB.set(-0.12, 0.13, -0.85);
-    out.ankF.set(0.13, 0.22, -1.25 + Math.sin(stroke * 2) * 0.03); out.ankB.set(-0.13, 0.22, -1.25 - Math.sin(stroke * 2) * 0.03);
-    out.toeF.copy(out.ankF).add(_a.set(0, 0.05, -0.12)); out.toeB.copy(out.ankB).add(_a.set(0, 0.05, -0.12));
-    out.chest.set(0, 0.26, 0.12); out.neck.set(0, 0.31, 0.2); out.headC.set(0, 0.40, 0.34);
-    out.shF.set(0.2, 0.25, 0.1); out.shB.set(-0.2, 0.25, 0.1);
+    out.kneeF.set(0.10, 0.14, -0.86); out.kneeB.set(-0.10, 0.14, -0.86);
+    // feet together and lifted off the tail (no drag)
+    out.ankF.set(0.08, 0.21 + Math.sin(stroke * 2) * 0.02, -1.24); out.ankB.set(-0.08, 0.21 - Math.sin(stroke * 2) * 0.02, -1.24);
+    out.toeF.copy(out.ankF).add(_a.set(0, 0.06, -0.12)); out.toeB.copy(out.ankB).add(_a.set(0, 0.06, -0.12));
+    // chest arched up, head up looking forward; shoulders roll with the stroke
+    const roll = paddling ? Math.sin(stroke) * 0.035 : 0;
+    out.chest.set(0, 0.30, 0.10); out.neck.set(0, 0.37, 0.19); out.headC.set(0, 0.47, 0.30);
+    out.shF.set(0.19, 0.30 - roll, 0.12); out.shB.set(-0.19, 0.30 + roll, 0.12);
     const arm = (sh, ph, side, el, ha) => {
-      if (paddling) {
-        const a = ph % (Math.PI * 2);
-        // recovery over the top, catch forward, pull under the board edge
-        ha.set(side * (0.30 + 0.05 * Math.cos(a)), 0.25 + 0.42 * Math.sin(a) - (Math.sin(a) < 0 ? 0.25 * -Math.sin(a) : 0), 0.1 + 0.55 * Math.cos(a));
-      } else ha.set(side * 0.32, -0.15, 0.25);
-      ik(sh, ha, 0.29, 0.28, new V3(side, 0.5, -0.5), el);
+      let pulling = true;
+      if (paddling) pulling = strokeHand(ph, side, ha);
+      else ha.set(side * 0.30, 0.02, 0.32); // hands on the rails
+      // elbow: out and up on recovery, out and slightly back while pulling
+      ik(sh, ha, 0.29, 0.28, pulling ? new V3(side, 0.6, -0.2) : new V3(side * 0.8, 1, -0.6), el);
     };
     arm(out.shF, stroke, 1, out.elF, out.haF); arm(out.shB, stroke + Math.PI, -1, out.elB, out.haB);
   }
@@ -434,22 +512,34 @@
     body.matrixAutoUpdate = false; body.matrix.copy(boardM);
     // compression from g-load, arm swing from yaw
     const gl = surfer.gn / 9.81;
-    const crouch = (keys['arrowdown'] || keys['s']) ? 0.2 : (keys['arrowup'] || keys['w']) ? -0.05 : 0;
-    smoothComp += (clamp(0.28 + (gl - 1) * 0.55 + Math.abs(surfer.lean) * 0.35 + crouch + (G.inTube ? 0.3 : 0), 0.08, 0.92) - smoothComp) * Math.min(1, dt * 7);
+    const crouch = surfer.drive ? 0.26 : 0;
+    smoothComp += (clamp(0.36 + (gl - 1) * 0.45 + Math.abs(surfer.lean) * 0.35 + crouch + (G.inTube ? 0.3 : 0), 0.08, 0.92) - smoothComp) * Math.min(1, dt * 7);
     smoothSwing += (clamp(surfer.yawRate * 0.45, -1, 1) - smoothSwing) * Math.min(1, dt * 5);
     const flail = clamp((surfer.bal - 0.35) * 1.2, 0, 1);
     const st = surfer.state;
     if (st === 'sit') poseSit(P, animT);
-    else if (st === 'paddle') poseProne(P, animT * (keys['arrowup'] ? 7.5 : 6), surfer.paddling);
+    else if (st === 'paddle') poseProne(P, (G.strokePh = (G.strokePh || 0) + dt * (S.SP.paddle > 1.6 ? 7.2 : 5.6)), surfer.paddling);
     else if (st === 'popup') {
-      poseProne(PP, animT * 6, false);
-      poseStanding(tmpPose, 0.85, 0, 0.3, 0, 0);
-      const k = sstep(0, 1, surfer.stateT / 0.42);
-      for (const n in P) P[n].lerpVectors(PP[n], tmpPose[n], k);
+      // pop-up: press the chest up on straight arms, then snap the feet under in one move
+      const t = surfer.stateT / 0.42;
+      poseProne(PP, 0, false);
+      poseStanding(tmpPose, 0.9, 0, 0.25, 0, 0);
+      const k1 = sstep(0, 0.45, t), k2 = sstep(0.35, 1, t);
+      for (const n in P) P[n].copy(PP[n]);
+      // stage 1: arms extend, chest rises, hips stay low
+      P.chest.y += 0.32 * k1; P.neck.y += 0.34 * k1; P.headC.y += 0.36 * k1; P.shF.y += 0.32 * k1; P.shB.y += 0.32 * k1;
+      P.chest.z -= 0.05 * k1; P.shF.z -= 0.05 * k1; P.shB.z -= 0.05 * k1;
+      P.haF.set(0.27, 0.03, 0.10); P.haB.set(-0.27, 0.03, 0.10);
+      P.hip.y += 0.06 * k1;
+      for (const n in P) P[n].lerp(tmpPose[n], k2);
+      ik(P.shF, P.haF, 0.29, 0.28, new V3(1, 0.2, -1), P.elF); ik(P.shB, P.haB, 0.29, 0.28, new V3(-1, 0.2, -1), P.elB);
+      if (k2 > 0) { ik(P.hipF, P.ankF, 0.46, 0.46, new V3(G.stance, 0.3, 0.6), P.kneeF); ik(P.hipB, P.ankB, 0.46, 0.46, new V3(G.stance, 0.3, 0.2), P.kneeB); }
     } else {
-      // leanX: extra body lean relative to the board (into the turn)
+      // body more upright than the rail: tilt the upper body back by part of the rail angle
+      // (the knees angle the board), plus any balance error the rider is fighting
       const extra = clamp(surfer.leanReq - surfer.lean, -0.4, 0.4);
-      poseStanding(P, smoothComp, Math.sin(extra) * G.stance, (surfer.weight || 0), smoothSwing * -G.stance, flail);
+      const tilt = surfer.lean * 0.55 + extra * 0.6;
+      poseStanding(P, smoothComp, tilt, 0, smoothSwing * G.stance, flail);
     }
     applyPose(P);
     body.visible = true;
@@ -459,7 +549,7 @@
     placeLimb(L_.thighF, P.kneeF, P.hipF, 0.14, 0.15); placeLimb(L_.thighB, P.kneeB, P.hipB, 0.14, 0.15);
     placeLimb(L_.footF, P.ankF, P.toeF, 0.08, 0.06); placeLimb(L_.footB, P.ankB, P.toeB, 0.08, 0.06);
     placeLimb(L_.pelvis, P.hipB, P.hipF, 0.30, 0.20);
-    placeLimb(L_.torso, P.hip, P.chest, 0.24, 0.36);
+    placeLimbAcross(L_.torso, P.hip, P.chest, _b.subVectors(P.shF, P.shB), 0.36, 0.22);
     placeLimb(L_.uarmF, P.shF, P.elF, 0.09, 0.09); placeLimb(L_.uarmB, P.shB, P.elB, 0.09, 0.09);
     placeLimb(L_.farmF, P.elF, P.haF, 0.075, 0.075); placeLimb(L_.farmB, P.elB, P.haB, 0.075, 0.075);
     placeLimb(L_.neck, P.chest, P.neck, 0.08, 0.08);
@@ -503,22 +593,41 @@
       const list = incomingWaves(); const w = list[G.sel];
       if (w && G.mode === 'lineup') { const c = G.takeX - S.COLX0; wantLook.lerp(new V3(G.takeX, 1, w.colZ[c]), 0.35); }
     } else if (G.mode === 'waiting' || G.mode === 'paddle' || G.mode === 'missed') {
+      // paddle-in: low, from the shoulder on the channel side, looking back at the
+      // wave coming at you; the same family of view as the riding camera
       const w = G.wave; const c = Math.round(surfer.x) - S.COLX0;
-      wantPos = sp.clone().add(new V3(-5, 3.2, 9)); wantLook = new V3(surfer.x + 2, 1.2, w ? Math.min(surfer.z - 4, w.colZ[c] + 2) : surfer.z - 20); k = 2.5;
+      const wn = w ? new V3(w.colDx[c], 0, w.colDz[c]).normalize() : new V3(0, 0, 1);
+      const wt = new V3(wn.z, 0, -wn.x);
+      wantPos = sp.clone().addScaledVector(wn, 5).addScaledVector(wt, 3.2).add(new V3(0, 1.9, 0));
+      wantLook = sp.clone().addScaledVector(wn, -6).addScaledVector(wt, -1).add(new V3(0, 0.8, 0)); k = 2.5; fov = 58;
       if (G.mode === 'paddle' && G.cam !== 'follow') { wantPos = null; }
     }
     if (!wantPos) {
-      // riding (or paddling with a ride camera)
-      const v = new V3(surfer.vx, 0, surfer.vz);
-      const sp2 = v.length();
-      const dir = sp2 > 1.5 ? v.normalize() : new V3(surfer.fx, 0, surfer.fz);
-      // follow camera heading: blend of travel direction and down-the-line
-      const target = dir.clone().multiplyScalar(0.55).add(tng.clone().multiplyScalar(0.45)).normalize();
-      camHead.lerp(target, Math.min(1, dt * 1.6)).normalize();
       if (G.cam === 'follow') {
-        // water-photographer view: in front of the face, a little behind, never inside the whitewater
-        wantPos = sp.clone().addScaledVector(camHead, -4.5).addScaledVector(n, 7.5).add(new V3(0, 2.6, 0));
-        wantLook = sp.clone().addScaledVector(camHead, 3.5).addScaledVector(n, -1).add(new V3(0, 0.9, 0)); k = 3.5; fov = 60;
+        // Face camera: sits out in front of the wave, low (about crest height), slightly
+        // down the line, looking at the face.  It is anchored to the crest line, not to the
+        // rider, so climbing and dropping on the face reads as moving up and down the screen.
+        const H = bw ? Math.max(1.0, bw.H, bw.Hw * 0.8) : 1.5;
+        const dd = bw ? bw.d : 0, wf = bw ? Math.max(1.5, bw.wf) : 3;
+        const crest = sp.clone().addScaledVector(n, -dd); crest.y = 0;
+        // distance from the crest: close enough that the wave fills a third of the frame,
+        // backing off when the rider drops toward the flats
+        const back = Math.max(3.8 + 1.7 * H, dd + 3.5 + H);
+        wantPos = crest.clone().addScaledVector(n, back).addScaledVector(tng, 1.2 + H * 0.4).add(new V3(0, 0.55 + H * 0.45, 0));
+        // look at the face, a little behind the rider so the curl is in frame
+        wantLook = crest.clone().addScaledVector(n, Math.min(wf * 0.3, 1.5)).addScaledVector(tng, -1.0 - H * 0.5).add(new V3(0, H * 0.5, 0));
+        // keep the rider well inside the frame vertically (drop to the flats / climb to the lip)
+        wantLook.addScaledVector(n, clamp(dd - 1.5, -2, 6) * 0.5);
+        k = 2.2; fov = 58;
+        // lead the target by the lag of the smoothing so the rider stays framed at speed
+        const vAl = surfer.vx * tng.x + surfer.vz * tng.z, cc = bw ? bw.c : 5;
+        const lead = tng.clone().multiplyScalar(vAl).addScaledVector(n, cc).multiplyScalar(1 / k);
+        wantPos.add(lead); wantLook.addScaledVector(lead, 1 / 1.5);
+      } else if (G.cam === 'chase') {
+        const v = new V3(surfer.vx, 0, surfer.vz); const dir = v.length() > 1.5 ? v.normalize() : new V3(surfer.fx, 0, surfer.fz);
+        camHead.lerp(dir, Math.min(1, dt * 1.2)).normalize();
+        wantPos = sp.clone().addScaledVector(camHead, -5.5).addScaledVector(n, 1.5).add(new V3(0, 2.2, 0));
+        wantLook = sp.clone().addScaledVector(camHead, 4).add(new V3(0, 0.6, 0)); k = 3; fov = 62;
       } else if (G.cam === 'channel') {
         wantPos = sp.clone().addScaledVector(tng, 20).addScaledVector(n, 10).add(new V3(0, 3.0, 0)); wantPos.y = 3.0;
         wantLook = sp.clone().addScaledVector(tng, -2.5).add(new V3(0, 1.4, 0)); k = 1.5; fov = 26;
@@ -535,6 +644,7 @@
     camera.position.copy(camPos);
     if (rend.shake > 0) { rend.shake -= dt; camera.position.add(new V3((Math.random() - 0.5) * rend.shake, (Math.random() - 0.5) * rend.shake, 0)); }
     camera.lookAt(camLook);
+    if (window.__camOverride) window.__camOverride(camera, surfer);
     // wave marker
     const lw = G.mode === 'lineup' ? incomingWaves()[G.sel] : (G.mode === 'waiting' ? G.wave : null);
     marker.visible = !!lw;
@@ -600,7 +710,7 @@
       $('balBar').style.width = clamp(surfer.bal * 100, 0, 100) + '%';
       $('balBar').style.background = surfer.bal > 0.6 ? '#ff4a2a' : surfer.bal > 0.3 ? '#ffb02a' : '#5fe08a';
       $('tube').style.opacity = G.inTube && m === 'ride' ? 1 : 0;
-      const prompt = m === 'paddle' ? (G.caught ? (G.assist ? 'Popping up…' : 'POP UP!  [Space]') : 'Paddling… ↑ paddle harder · ←/→ angle') : '';
+      const prompt = m === 'paddle' ? (G.caught ? (G.assist ? 'Popping up…' : 'POP UP!  [Space]') : 'Paddling… ←/→ angle the takeoff · Space paddle hard') : '';
       $('prompt').textContent = prompt; $('prompt').className = G.caught ? 'hot' : '';
     } else { $('prompt').textContent = ''; $('tube').style.opacity = 0; }
     // popups

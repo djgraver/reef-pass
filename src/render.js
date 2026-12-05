@@ -29,10 +29,10 @@
   }
 
   const VERT_WATER = `
-    attribute float aFoam; attribute float aDepth; attribute float aThin; attribute float aWet;
-    varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+    attribute float aFoam; attribute float aDepth; attribute float aThin; attribute float aWet; attribute float aFace;
+    varying float vFace; varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
     void main(){
-      vFoam=aFoam; vDepth=aDepth; vThin=aThin; vWet=aWet;
+      vFace=aFace; vFoam=aFoam; vDepth=aDepth; vThin=aThin; vWet=aWet;
       vec4 wp = modelMatrix * vec4(position,1.0);
       vWorld = wp.xyz; vEta = position.y; vNormal = normal;
       gl_Position = projectionMatrix * viewMatrix * wp;
@@ -50,10 +50,11 @@
   const FRAG_WATER = `
     precision highp float;
     uniform vec3 uSun; uniform vec3 uSky; uniform vec3 uHorizon; uniform float uTime; uniform vec3 uCam; uniform float uFogNear; uniform float uFogFar;
-    varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+    varying float vFace; varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
     ${FRAG_COMMON}
     void main(){
       vec3 n = normalize(vNormal);
+      float dist = length(uCam - vWorld);
       vec3 v = normalize(uCam - vWorld);
       // water colour from the water column under the surface (wave crests look deeper)
       float col = max(0.0, vDepth) + max(0.0, vEta) * 2.2;
@@ -70,19 +71,22 @@
       // caustic shimmer
       float ca = vnoise(vWorld.xz*0.9 + vec2(uTime*0.6, uTime*0.4)) * vnoise(vWorld.xz*1.1 - vec2(uTime*0.5, -uTime*0.3));
       base += vec3(0.10, 0.12, 0.10) * smoothstep(0.35, 0.6, ca) * shallowK;
-      // steep faces: darker, bluer (no shallow reef seen through them)
+      // wave faces: deep blue-green at the base, clearer and greener up the face, and a
+      // bright translucent band under the crest where the light comes through the water
       float steep = 1.0 - n.y;
-      base = mix(base, vec3(0.02, 0.24, 0.36), smoothstep(0.02, 0.28, steep) * 0.92);
-      // light through a thin, steep wave face (sun behind the wave)
       float back = 0.45 + 0.55 * max(0.0, dot(-uSun, v));
-      base = mix(base, vec3(0.26, 0.82, 0.64), clamp(vThin * 1.6, 0.0, 1.0) * back);
-      // swell lines: faces tilted toward the viewer read darker, backs catch the sky
+      float faceK = smoothstep(0.03, 0.22, steep) * (1.0 - smoothstep(60.0, 140.0, dist) * 0.6);
+      vec3 faceC = mix(vec3(0.02, 0.19, 0.31), vec3(0.04, 0.38, 0.50), smoothstep(0.05, 0.55, vFace));
+      faceC = mix(faceC, vec3(0.13, 0.66, 0.64), smoothstep(0.45, 0.92, vFace) * (0.45 + 0.55 * back));
+      base = mix(base, faceC, faceK * 0.95);
+      base = mix(base, vec3(0.30, 0.86, 0.70), clamp(vThin * 1.3, 0.0, 1.0) * back * 0.7);
+      // distant swell lines: faces tilted toward the viewer read darker, backs catch the sky
       vec2 vh = normalize(v.xz + 0.0001);
       float tilt = dot(n.xz, vh);
-      base *= 1.0 - clamp(tilt * 7.0, -0.3, 0.45);
+      base *= 1.0 - clamp(tilt * 7.0, -0.3, 0.45) * smoothstep(45.0, 110.0, dist);
       // faint vertical streaks down the face
       float streak = vnoise(vec2(dot(vWorld.xz, normalize(vec2(n.z, -n.x)+0.0001)) * 1.5, vEta * 0.6));
-      base *= 1.0 + (streak - 0.5) * 0.18 * smoothstep(0.1, 0.5, steep);
+      base *= 1.0 + (streak - 0.5) * 0.22 * faceK;
       // diffuse + fresnel sky reflection + sun glint
       float diff = 0.62 + 0.38 * max(0.0, dot(n, uSun));
       float fres = pow(1.0 - max(0.0, dot(n, v)), 5.0);
@@ -101,7 +105,6 @@
       // wet sand band
       c = mix(c, vec3(0.75,0.68,0.5), vWet);
       // fog
-      float dist = length(uCam - vWorld);
       c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
       gl_FragColor = vec4(posterize(c, 14.0), 1.0);
     }`;
@@ -144,6 +147,23 @@
       if (vDir.y < 0.0) c = uHorizon;
       gl_FragColor = vec4(posterize(c, 18.0), 1.0); }`;
 
+  // Strips of NC columns x NS vertices: copy each inactive column (alpha at vertex `probe`
+  // is 0) from the nearest active column; strips with nothing active are hidden.
+  function collapseStrip(pos, alpha, c0, NC, NS, probe) {
+    let last = -1;
+    const copyCol = (dst, src) => { for (let q = 0; q < NS; q++) { const d = (dst * NS + q) * 3, s = (src * NS + q) * 3; pos[d] = pos[s]; pos[d + 1] = pos[s + 1]; pos[d + 2] = pos[s + 2]; } };
+    const near = new Int32Array(NC).fill(-1);
+    for (let i = 0; i < NC; i++) { if (alpha[(c0 + i) * NS + probe] > 0) last = i; near[i] = last; }
+    last = -1;
+    for (let i = NC - 1; i >= 0; i--) {
+      if (alpha[(c0 + i) * NS + probe] > 0) { last = i; continue; }
+      const l = near[i], r = last;
+      const src = l < 0 ? r : r < 0 ? l : (i - l <= r - i ? l : r);
+      if (src >= 0) copyCol(c0 + i, c0 + src);
+      else for (let q = 0; q < NS; q++) { const d = ((c0 + i) * NS + q) * 3; pos[d] = 0; pos[d + 1] = -60; pos[d + 2] = 0; }
+    }
+  }
+
   // ---------------------------------------------------------------- Renderer
   class Renderer {
     constructor(canvas, ocean) {
@@ -161,6 +181,7 @@
       this.buildIsland();
       this.buildParticles();
       this.buildLip();
+      this.buildFoam();
       const amb = new THREE.HemisphereLight(0xcfe8ff, 0x5a7a70, 0.75); this.scene.add(amb);
       const dl = new THREE.DirectionalLight(0xfff2d8, 0.85); dl.position.copy(this.sun).multiplyScalar(100); this.scene.add(dl);
       this.resize();
@@ -187,7 +208,7 @@
     buildWater() {
       const pos = new Float32Array(NV * 3), nrm = new Float32Array(NV * 3);
       this.wFoam = new Float32Array(NV); this.wDepth = new Float32Array(NV); this.wThin = new Float32Array(NV); this.wWet = new Float32Array(NV);
-      this.wEta = new Float32Array(NV);
+      this.wEta = new Float32Array(NV); this.wFace = new Float32Array(NV);
       for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
         const k = j * NX + i, x = WX0 + i * WDX, z = zRows[j];
         pos[k * 3] = x; pos[k * 3 + 1] = 0; pos[k * 3 + 2] = z;
@@ -210,6 +231,7 @@
       g.setAttribute('aDepth', new THREE.BufferAttribute(this.wDepth, 1));
       g.setAttribute('aThin', new THREE.BufferAttribute(this.wThin, 1));
       g.setAttribute('aWet', new THREE.BufferAttribute(this.wWet, 1));
+      g.setAttribute('aFace', new THREE.BufferAttribute(this.wFace, 1));
       g.setIndex(idx);
       this.waterUniforms = {
         uSun: { value: this.sun }, uSky: { value: this.colors.sky }, uHorizon: { value: this.colors.horizon },
@@ -222,6 +244,7 @@
       g.attributes.normal.setUsage(THREE.DynamicDrawUsage);
       g.attributes.aFoam.setUsage(THREE.DynamicDrawUsage);
       g.attributes.aThin.setUsage(THREE.DynamicDrawUsage);
+      g.attributes.aFace.setUsage(THREE.DynamicDrawUsage);
     }
     buildIsland() {
       // land heightfield
@@ -350,12 +373,53 @@
       this.lipGeo = g;
     }
 
+    buildFoam() {
+      // Whitewater as a solid rolling wall: for every broken column a cross-section
+      // that rises out of the water at the bore front, rolls over a lumpy top and
+      // tapers into the foam trail behind.  Shaded flat (chunky), churned by noise.
+      const FS = this.FS = 14, NSL = this.FSLOTS = 4; // one strip per wave slot (several bores can be alive)
+      const n = NX * FS * NSL;
+      this.foamPos = new Float32Array(n * 3); this.foamA = new Float32Array(n); this.foamH = new Float32Array(n);
+      const idx = [];
+      for (let sl = 0; sl < NSL; sl++) for (let i = 0; i < NX - 1; i++) for (let s = 0; s < FS - 1; s++) {
+        const a = (sl * NX + i) * FS + s, b = a + 1, c = a + FS, d = c + 1; idx.push(a, b, c, b, d, c);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(this.foamPos, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aA', new THREE.BufferAttribute(this.foamA, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aH', new THREE.BufferAttribute(this.foamH, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setIndex(idx);
+      const mat = new THREE.ShaderMaterial({
+        side: THREE.DoubleSide, uniforms: this.waterUniforms, extensions: { derivatives: true },
+        vertexShader: `attribute float aA; attribute float aH; varying float vA; varying float vH; varying vec3 vW;
+          void main(){ vA=aA; vH=aH; vec4 wp=modelMatrix*vec4(position,1.0); vW=wp.xyz; gl_Position=projectionMatrix*viewMatrix*wp; }`,
+        fragmentShader: `precision highp float; uniform vec3 uSun; uniform vec3 uCam; uniform float uTime; uniform vec3 uHorizon; uniform float uFogNear; uniform float uFogFar;
+          varying float vA; varying float vH; varying vec3 vW; ${FRAG_COMMON}
+          void main(){
+            float nz = vnoise(vW.xz * 1.7 + vec2(0.0, -uTime * 1.3)) * 0.6 + vnoise(vW.xy * 3.1 + uTime * 0.7) * 0.4;
+            float a = vA * (0.75 + 0.5 * nz);
+            if (a < 0.03 || a < bayer4(gl_FragCoord.xy) * 0.9 + 0.05) discard;
+            vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); vec3 v = normalize(uCam - vW); if (dot(n, v) < 0.0) n = -n;
+            float lit = 0.62 + 0.38 * max(0.0, dot(n, normalize(uSun + vec3(0.0, 0.6, 0.0))));
+            // aerated water: bright where it faces up / the sky, blue-grey in its own shadow
+            // and near the base where it is mixed with green water
+            float baseK = smoothstep(0.0, 0.55, vH);
+            vec3 c = mix(vec3(0.50, 0.68, 0.72), vec3(0.98, 0.99, 1.0), lit * (0.55 + 0.45 * baseK));
+            c *= 0.88 + 0.18 * smoothstep(0.35, 0.75, nz);
+            c = mix(c, vec3(0.30, 0.62, 0.64), (1.0 - baseK) * 0.35);
+            float dist = length(uCam - vW); c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
+            gl_FragColor = vec4(posterize(c, 9.0), 1.0); }`,
+      });
+      const m = new THREE.Mesh(g, mat); m.frustumCulled = false; this.scene.add(m);
+      this.foamGeo = g; this.foamMesh = m;
+    }
+
     // ------------------------------------------------------------ per frame
     updateWater(dt) {
       const oc = this.ocean;
       const pos = this.waterGeo.attributes.position.array, nrm = this.waterGeo.attributes.normal.array;
-      const eta = this.wEta, thin = this.wThin, foam = this.wFoam;
-      eta.fill(0); thin.fill(0);
+      const eta = this.wEta, thin = this.wThin, foam = this.wFoam, face = this.wFace;
+      eta.fill(0); thin.fill(0); face.fill(0);
       const fdec = Math.exp(-dt / 4.5);
       for (let k = 0; k < NV; k++) foam[k] *= fdec;
       for (const w of oc.waves) {
@@ -377,6 +441,7 @@
             const e = S.shape(d, H, p.wb, p.wf, p.n, p.nb);
             const k = j * NX + i;
             eta[k] += e;
+            if (H > 0.3) face[k] = Math.max(face[k], d > 0 ? e / H : 0.75 * e / H);
             if (!broken) {
               // thin, lit water near the top of a steep face
               if (d > -0.8 && d < p.wf * 0.55) thin[k] = Math.max(thin[k], r * r * (1 - Math.abs(d + 0.1) / (p.wf * 0.6)) * clamp(H / 1.2, 0, 1));
@@ -417,16 +482,20 @@
         }
       }
       const at = this.waterGeo.attributes;
-      at.position.needsUpdate = true; at.normal.needsUpdate = true; at.aFoam.needsUpdate = true; at.aThin.needsUpdate = true;
+      at.position.needsUpdate = true; at.normal.needsUpdate = true; at.aFoam.needsUpdate = true; at.aThin.needsUpdate = true; at.aFace.needsUpdate = true;
     }
 
     updateLipAndWhitewater(dt, camPos) {
       const oc = this.ocean, LS = this.LS;
       const lp = this.lipPos, la = this.lipAlpha, ln = this.lipNrm;
       la.fill(0);
+      const FS = this.FS, fp = this.foamPos, fa = this.foamA, fh = this.foamH; fa.fill(0);
+      const T = this.time;
       const rnd = Math.random;
       for (const w of oc.waves) {
         if (w.minZ > 200) continue;
+        if (w._slot === undefined) w._slot = (this.slotN = (this.slotN || 0) + 1) % this.FSLOTS;
+        const FO = w._slot * NX; // foam strip offset (in columns)
         for (let i = 0; i < NX; i++) {
           const x = WX0 + i * WDX; const c = Math.round(x - S.COLX0);
           if (c < 0 || c >= S.NCOL || !w.colOk[c]) continue;
@@ -485,29 +554,43 @@
               if (rnd() < 0.5 * lod) this.spawn(x, Hb * (0.6 + rnd() * 0.6), zc + nz * tipD, -nx * 1.5, 1.5 + rnd(), -nz * 1.5 + 0.3, 1.5 + rnd() * 1.5, 1.6 + rnd(), 1.5, 2, 1.0, 0.6);
             }
           }
-          // ---- rolling whitewater pile at the bore front
-          if (Hw > 0.15) {
-            const n = Hw * (2.6 + w.colDiss[c] * 1.5) * dt * 30 * lod * (age < 2.5 ? 1.0 : 0.6);
+          // ---- rolling whitewater wall
+          if (Hw > 0.12) {
+            const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw);
+            const grow = clamp((age - tImp * 0.7) / 0.35, 0, 1); // the wall builds as the lip lands
+            const top = Hw * (0.95 + 0.15 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
+            const dc = p.wf * 0.25 + 0.1;
+            const Rf = clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow), Rb = 1.2 + 2.4 * Hw;
+            const wc = S.shape(0, H, p.wb, p.wf, p.n, p.nb);
+            for (let q = 0; q < FS; q++) {
+              const th = Math.PI * q / (FS - 1);
+              const cs = Math.cos(th), sn = Math.sin(th);
+              const dd = dc + (cs > 0 ? Rf : Rb) * cs;
+              const we = S.shape(dd, H, p.wb, p.wf, p.n, p.nb);
+              // tumbling lumps travel over the roll (front goes down, top goes forward)
+              const lump = 0.16 * Hw * (Math.sin(x * 1.3 + th * 3.0 - T * 5.0) * 0.6 + Math.sin(x * 0.55 - th * 2.0 + T * 3.1) * 0.4);
+              const prof = cs > 0 ? Math.pow(sn, 0.55) : Math.pow(sn, 1.6);
+              const yy = Math.max(we + 0.05, wc + (top * grow - wc) * prof + lump * sn);
+              const k = (FO + i) * FS + q;
+              fp[k * 3] = x + nx * dd; fp[k * 3 + 1] = yy; fp[k * 3 + 2] = zc + nz * dd;
+              fa[k] = clamp((Hw - 0.12) * 2.2, 0, 1) * (cs < -0.6 ? 1 - (-cs - 0.6) / 0.4 * 0.8 : 1) * Math.min(1, grow * 2);
+              fh[k] = clamp((yy - we) / Math.max(0.3, top), 0, 1);
+            }
+            // a little spray and boil off the top of the roll (most of the volume is the mesh)
+            const n = Hw * 0.7 * dt * 30 * lod * grow;
             for (let q = 0; q < n; q++) {
-              const dd = (rnd() - 0.6) * (1.0 + Hw * 0.7);
-              const hgt = Math.pow(rnd(), 0.8) * Hw * 1.15;
-              this.spawn(x + rnd() - 0.5, hgt, zc + nz * dd,
-                nx * cc * (0.75 + rnd() * 0.3), 0.3 + rnd() * 1.8 * Math.sqrt(Hw), nz * cc * (0.75 + rnd() * 0.3),
-                0.5 + rnd() * 0.8 * Math.min(2.2, Hw), 0.7 + rnd() * 1.1, 0.7, 1, 0.84 + rnd() * 0.16, 1.6);
+              const dd = dc + (rnd() - 0.3) * Rf;
+              this.spawn(x + rnd() - 0.5, top * (0.75 + rnd() * 0.35), zc + nz * dd,
+                nx * cc * (0.8 + rnd() * 0.4), 0.5 + rnd() * 1.6 * Math.sqrt(Hw), nz * cc * (0.8 + rnd() * 0.4),
+                0.25 + rnd() * 0.35 * Math.min(2.2, Hw), 0.5 + rnd() * 0.6, 0.5, 1, 0.9 + rnd() * 0.1, 1.6);
             }
           }
         }
       }
-      // inactive lip columns: collapse onto an active neighbour (no stretched triangles)
-      for (let i = 0; i < NX; i++) {
-        if (la[i * LS] > 0) continue;
-        const src = (i > 0 && la[(i - 1) * LS] > 0) ? i - 1 : (i < NX - 1 && la[(i + 1) * LS] > 0) ? i + 1 : -1;
-        for (let s = 0; s < LS; s++) {
-          const k = i * LS + s;
-          if (src >= 0) { const q = src * LS + s; lp[k * 3] = lp[q * 3]; lp[k * 3 + 1] = lp[q * 3 + 1]; lp[k * 3 + 2] = lp[q * 3 + 2]; }
-          else { lp[k * 3 + 1] = -50; }
-        }
-      }
+      // inactive columns collapse onto the nearest active column of their strip, so every
+      // triangle that touches them is degenerate (no stretched sheets)
+      for (let sl = 0; sl < this.FSLOTS; sl++) collapseStrip(fp, fa, sl * NX, NX, FS, 3);
+      collapseStrip(lp, la, 0, NX, LS, 0);
       // integrate particles
       const P = this.pPos, V = this.pVel;
       let n = this.pCount;
@@ -534,6 +617,7 @@
       g.setDrawRange(0, n);
       g.attributes.position.needsUpdate = true; g.attributes.aAlpha.needsUpdate = true;
       g.attributes.aSize.needsUpdate = true; g.attributes.aShade.needsUpdate = true;
+      const fg = this.foamGeo.attributes; fg.position.needsUpdate = true; fg.aA.needsUpdate = true; fg.aH.needsUpdate = true;
       this.lipGeo.attributes.position.needsUpdate = true; this.lipGeo.attributes.aA.needsUpdate = true; this.lipGeo.attributes.normal.needsUpdate = true;
     }
     _copyP(src, dst) {
