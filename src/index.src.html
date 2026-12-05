@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reef Pass — surf physics</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Silkscreen&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a sun-bleached surf-shop arcade cabinet. IDEA: an old surf-check board on a reef pass.
+   PICTURE: the live game view, full bleed. COLOUR: reef turquoise, deep channel navy, sunset orange accent.
+   TYPE: Silkscreen pixel caps for titles/readouts, Space Grotesk for text. LAYOUT: HUD hugs corners, game owns the screen. */
+:root{color-scheme:dark;--ink:#f4fbff;--navy:#062a44;--teal:#1fb5b0;--sun:#ff7a2f;--sand:#f2deb0}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#062a44;color:var(--ink);font:15px/1.45 "Space Grotesk",system-ui,sans-serif;overflow:hidden}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated;image-rendering:crisp-edges}
+.px{font-family:Silkscreen,monospace;letter-spacing:.02em}
+.panel{position:fixed;background:rgba(4,30,48,.72);border:2px solid rgba(255,255,255,.14);border-radius:6px;padding:10px 12px;backdrop-filter:blur(2px)}
+#ridePanel{left:12px;top:12px;display:none}
+#ridePanel .row{display:flex;gap:16px}
+#ridePanel .big{font-size:34px;line-height:1}
+#ridePanel small{display:block;font-size:11px;opacity:.7;text-transform:lowercase}
+#bal{width:150px;height:8px;background:rgba(255,255,255,.15);border-radius:4px;margin-top:8px;overflow:hidden}#balBar{height:100%;width:0}
+#lineupPanel{right:12px;top:12px;width:300px;display:none}
+#lineupPanel h2{margin:0 0 6px;font-size:16px}
+#waveList{list-style:none;margin:0;padding:0}
+#waveList li{display:grid;grid-template-columns:52px 46px 1fr 40px;gap:6px;padding:5px 6px;border-radius:4px;font-size:13px;align-items:baseline}
+#waveList li b{font-family:Silkscreen,monospace;font-weight:400;font-size:15px}
+#waveList li span,#waveList li i{opacity:.75;font-style:normal;text-align:right}
+#waveList li.set em{color:var(--sand);font-style:normal}#waveList li em{font-style:normal;opacity:.85}
+#waveList li.sel{background:var(--sun);color:#1b0d04}#waveList li.sel span,#waveList li.sel i{opacity:1}#waveList li.sel em{color:#1b0d04}
+#waveList li.none{display:block;opacity:.7}
+.hint{font-size:12px;opacity:.8;margin-top:8px}
+kbd{font-family:Silkscreen,monospace;font-size:11px;background:rgba(255,255,255,.14);border-radius:3px;padding:1px 5px}
+#mini{position:fixed;right:12px;bottom:12px;width:120px;height:207px;border:2px solid rgba(255,255,255,.2);border-radius:6px;image-rendering:pixelated}
+#msg{position:fixed;left:50%;top:22%;transform:translateX(-50%);font-family:Silkscreen,monospace;font-size:clamp(16px,2.6vw,28px);text-align:center;text-shadow:0 2px 0 #062a44,0 0 12px rgba(0,0,0,.4);transition:opacity .3s;pointer-events:none;width:90vw}
+#prompt{position:fixed;left:50%;bottom:18%;transform:translateX(-50%);font-size:16px;text-shadow:0 1px 3px #000;pointer-events:none;text-align:center}
+#prompt.hot{font-family:Silkscreen,monospace;font-size:28px;color:#ffd23a}
+#popups{position:fixed;left:50%;top:34%;transform:translateX(-50%);text-align:center;pointer-events:none}
+#popups div{font-family:Silkscreen,monospace;font-size:18px;color:#fff;text-shadow:0 2px 0 var(--sun)}
+#tube{position:fixed;left:50%;top:14%;transform:translateX(-50%);font-family:Silkscreen,monospace;font-size:24px;color:#9ff4d8;opacity:0;transition:opacity .2s;text-shadow:0 2px 0 #062a44}
+#under{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 30%,rgba(40,140,170,.55),rgba(3,30,50,.95));opacity:0;transition:opacity .4s;pointer-events:none}
+#fps{position:fixed;left:12px;bottom:8px;font-size:11px;opacity:.5}#stats{position:fixed;left:70px;bottom:8px;font-size:11px;opacity:.7}
+#title{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(180deg,rgba(6,42,68,.2),rgba(6,42,68,.85));transition:opacity .5s}
+#title.hide{opacity:0;pointer-events:none}
+.card{max-width:640px;width:calc(100% - 32px);padding:28px}
+.card h1{font-family:Silkscreen,monospace;font-weight:400;font-size:clamp(34px,6vw,52px);line-height:1.05;margin:0 0 6px;color:var(--sand);text-shadow:0 4px 0 var(--sun)}
+.card p{margin:8px 0;max-width:62ch}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px 18px;margin:14px 0;font-size:13px}
+button{font:inherit;font-family:Silkscreen,monospace;font-size:18px;background:var(--sun);color:#1b0d04;border:0;border-radius:6px;padding:12px 22px;min-height:44px;cursor:pointer;box-shadow:0 4px 0 #a8461a}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#summary{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.96);width:min(420px,calc(100% - 24px));opacity:0;pointer-events:none;transition:.25s}
+#summary.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#sumTitle{font-family:Silkscreen,monospace;font-size:20px;margin:0 0 10px}#sumTitle.good{color:#7ff0a0}#sumTitle.bad{color:#ffb08a}
+#sumBody div{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid rgba(255,255,255,.08)}#sumBody span{opacity:.75}
+#sumBody .score b{font-family:Silkscreen,monospace;font-size:22px;color:var(--sand)}
+#help{position:fixed;left:12px;top:50%;transform:translateY(-50%);max-width:360px;display:none;font-size:13px;max-height:80vh;overflow:auto}#help.show{display:block}
+#help h3{margin:4px 0;font-size:14px;color:var(--sand)}#help p{margin:4px 0 8px}
+#touch{position:fixed;left:0;right:0;bottom:12px;display:none;justify-content:space-between;padding:0 12px;pointer-events:none}
+#touch div{display:flex;gap:8px;pointer-events:auto}
+#touch button{width:56px;height:56px;padding:0;font-size:20px;opacity:.8}
+@media (pointer:coarse){#touch{display:flex}#mini{bottom:84px}}
+@media(max-width:600px){#lineupPanel{width:auto;left:12px;right:12px;top:auto;bottom:84px}#ridePanel .big{font-size:24px}#mini{width:84px;height:145px}}
+</style></head><body>
+<canvas id="view"></canvas>
+<div id="under"></div>
+<div id="ridePanel" class="panel">
+  <div class="row"><div><span class="big px" id="spd">0</span><small>km/h</small></div><div><span class="big px" id="rail">0°</span><small>rail</small></div><div><span class="big px" id="gl">1.0g</span><small>load</small></div><div><span class="big px" id="rt">0.0s</span><small>ride</small></div></div>
+  <div id="bal"><div id="balBar"></div></div><small style="opacity:.6;font-size:11px">balance</small>
+</div>
+<div id="lineupPanel" class="panel">
+  <h2 class="px">Incoming</h2>
+  <ul id="waveList"></ul>
+  <div class="hint"><kbd>↑</kbd><kbd>↓</kbd> pick a wave · <kbd>Space</kbd> go · <kbd>←</kbd><kbd>→</kbd> takeoff spot: <b id="takeSpot"></b> · hold <kbd>T</kbd> to fast-forward the lull</div>
+</div>
+<canvas id="mini" width="180" height="310"></canvas>
+<div id="msg"></div><div id="prompt"></div><div id="popups"></div><div id="tube">IN THE BARREL</div>
+<div id="summary" class="panel"><h3 id="sumTitle"></h3><div id="sumBody"></div><div class="hint">Press <kbd>Space</kbd> to paddle back out</div></div>
+<div id="help" class="panel">
+  <h3>How the wave works</h3>
+  <p>Swell (13 s period) is spawned 700 m offshore in sets of 4-7 waves with lulls between. Each crest is a line whose every point moves at the local linear-wave speed for the depth under it, so it refracts (Snell) around the reef. Wave energy flux is conserved along the crest, which gives shoaling and the focusing at the peak.</p>
+  <p>A column breaks when its height passes about 0.8-1.0 x the depth (steeper reef = higher index). The Iribarren number at that moment decides how hard the lip throws. The angled ledge makes the break peel toward the channel at about 7 m/s for roughly 11 s.</p>
+  <h3>How the board works</h3>
+  <p>Gravity pulls you down the moving face. Fins resist sideways slip, so the board carves on its rail: turn radius shrinks as you lay the rail over, but only if you have the speed to hold the lean. Too much lean for your speed, or too little, drains the balance bar. Weight forward trims, weight back pivots and stalls.</p>
+  <h3>Keys</h3>
+  <p><kbd>←</kbd><kbd>→</kbd> lean on a rail · <kbd>↑</kbd> weight forward / paddle hard · <kbd>↓</kbd> weight back · <kbd>Space</kbd> pop up · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
+</div>
+<div id="title"><div class="card panel">
+  <h1>Reef Pass</h1>
+  <p>A left-hand reef pass off a small island. Pick a wave from the set, get planked into position, paddle in, and draw lines with your rail all the way to the channel.</p>
+  <div class="keys">
+    <div><kbd>↑</kbd><kbd>↓</kbd> choose wave, <kbd>Space</kbd> go</div>
+    <div><kbd>←</kbd><kbd>→</kbd> lean onto a rail</div>
+    <div><kbd>↑</kbd> weight forward · <kbd>↓</kbd> back</div>
+    <div><kbd>C</kbd> camera · <kbd>H</kbd> physics notes</div>
+  </div>
+  <p style="opacity:.75;font-size:13px">Turns need speed: lay the rail down in the pit, ride up the face, redirect. Don't get caught by the lip.</p>
+  <button id="startBtn">Paddle out</button>
+</div></div>
+<div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⏎</button></div></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v1</div><div id="stats"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<!--PHYSICS--><!--RENDER--><!--GAME-->
+</body></html>

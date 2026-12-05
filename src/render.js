@@ -1,0 +1,562 @@
+// ============================================================================
+//  RENDERER: low-res pixel WebGL view of the reef, island, waves, lip,
+//  whitewater, spray and foam.  Uses three.js r128.
+// ============================================================================
+(function (root) {
+  'use strict';
+  const S = root.SurfPhys;
+  const { clamp, lerp, sstep } = S;
+
+  // ---------------------------------------------------------------- water grid
+  const WX0 = -110, WX1 = 170, WDX = 1;
+  const NX = Math.round((WX1 - WX0) / WDX) + 1;
+  const zRows = [];
+  (function () {
+    let z = -720;
+    while (z < -300) { zRows.push(z); z += 8; }
+    while (z < -110) { zRows.push(z); z += 2.5; }
+    while (z < 80) { zRows.push(z); z += 0.7; }
+    while (z <= 190) { zRows.push(z); z += 2; }
+  })();
+  const NZ = zRows.length;
+  const NV = NX * NZ;
+
+  function zRowIndex(z) { // first row with zRows[j] >= z (binary search)
+    let lo = 0, hi = NZ - 1;
+    if (z <= zRows[0]) return 0; if (z > zRows[hi]) return NZ;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (zRows[m] < z) lo = m + 1; else hi = m; }
+    return lo;
+  }
+
+  const VERT_WATER = `
+    attribute float aFoam; attribute float aDepth; attribute float aThin; attribute float aWet;
+    varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+    void main(){
+      vFoam=aFoam; vDepth=aDepth; vThin=aThin; vWet=aWet;
+      vec4 wp = modelMatrix * vec4(position,1.0);
+      vWorld = wp.xyz; vEta = position.y; vNormal = normal;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }`;
+  const FRAG_COMMON = `
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+    float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+      return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+    float bayer4(vec2 p){ ivec2 q = ivec2(mod(p,4.0));
+      int i = q.x + q.y*4;
+      float m[16]; m[0]=0.;m[1]=8.;m[2]=2.;m[3]=10.;m[4]=12.;m[5]=4.;m[6]=14.;m[7]=6.;m[8]=3.;m[9]=11.;m[10]=1.;m[11]=9.;m[12]=15.;m[13]=7.;m[14]=13.;m[15]=5.;
+      for(int k=0;k<16;k++){ if(k==i) return m[k]/16.0; } return 0.0; }
+    vec3 posterize(vec3 c, float levels){ float d = bayer4(gl_FragCoord.xy) - 0.5; return floor(c*levels + d*0.9 + 0.5)/levels; }
+  `;
+  const FRAG_WATER = `
+    precision highp float;
+    uniform vec3 uSun; uniform vec3 uSky; uniform vec3 uHorizon; uniform float uTime; uniform vec3 uCam; uniform float uFogNear; uniform float uFogFar;
+    varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+    ${FRAG_COMMON}
+    void main(){
+      vec3 n = normalize(vNormal);
+      vec3 v = normalize(uCam - vWorld);
+      // water colour from the water column under the surface (wave crests look deeper)
+      float col = max(0.0, vDepth) + max(0.0, vEta) * 2.2;
+      vec3 shallow = vec3(0.30, 0.85, 0.80);
+      vec3 mid = vec3(0.07, 0.55, 0.66);
+      vec3 deep = vec3(0.03, 0.22, 0.42);
+      vec3 base = mix(shallow, mid, smoothstep(0.6, 4.5, col));
+      base = mix(base, deep, smoothstep(4.5, 18.0, col));
+      // reef texture visible in shallow water
+      float reef = vnoise(vWorld.xz*0.35) * 0.6 + vnoise(vWorld.xz*1.3)*0.4;
+      float shallowK = 1.0 - smoothstep(0.8, 5.0, col);
+      base = mix(base, base * vec3(0.55, 0.62, 0.55), smoothstep(0.55, 0.75, reef) * shallowK);
+      base = mix(base, base * vec3(1.12, 1.08, 0.95), smoothstep(0.25, 0.1, reef) * shallowK);
+      // caustic shimmer
+      float ca = vnoise(vWorld.xz*0.9 + vec2(uTime*0.6, uTime*0.4)) * vnoise(vWorld.xz*1.1 - vec2(uTime*0.5, -uTime*0.3));
+      base += vec3(0.10, 0.12, 0.10) * smoothstep(0.35, 0.6, ca) * shallowK;
+      // steep faces: darker, bluer (no shallow reef seen through them)
+      float steep = 1.0 - n.y;
+      base = mix(base, vec3(0.02, 0.24, 0.36), smoothstep(0.02, 0.28, steep) * 0.92);
+      // light through a thin, steep wave face (sun behind the wave)
+      float back = 0.45 + 0.55 * max(0.0, dot(-uSun, v));
+      base = mix(base, vec3(0.26, 0.82, 0.64), clamp(vThin * 1.6, 0.0, 1.0) * back);
+      // swell lines: faces tilted toward the viewer read darker, backs catch the sky
+      vec2 vh = normalize(v.xz + 0.0001);
+      float tilt = dot(n.xz, vh);
+      base *= 1.0 - clamp(tilt * 7.0, -0.3, 0.45);
+      // faint vertical streaks down the face
+      float streak = vnoise(vec2(dot(vWorld.xz, normalize(vec2(n.z, -n.x)+0.0001)) * 1.5, vEta * 0.6));
+      base *= 1.0 + (streak - 0.5) * 0.18 * smoothstep(0.1, 0.5, steep);
+      // diffuse + fresnel sky reflection + sun glint
+      float diff = 0.62 + 0.38 * max(0.0, dot(n, uSun));
+      float fres = pow(1.0 - max(0.0, dot(n, v)), 5.0);
+      vec3 c = base * diff;
+      c = mix(c, uSky, fres * 0.75 * (1.0 - smoothstep(0.05, 0.3, steep) * 0.7));
+      vec3 h = normalize(uSun + v);
+      // sun glitter: sparkles on ripples, not a mirror blob
+      float sp = pow(max(0.0, dot(n, h)), 60.0);
+      float glit = step(0.78, vnoise(vWorld.xz * 2.3 + vec2(uTime * 1.7, -uTime * 1.1)) * 0.6 + vnoise(vWorld.xz * 5.1 - uTime * 2.0) * 0.4);
+      c += vec3(1.0, 0.95, 0.8) * step(0.25, sp) * glit * 0.6 + vec3(0.9, 0.85, 0.7) * sp * 0.18;
+      // foam: lacy, dithered
+      float fn = vnoise(vWorld.xz * 0.9 + vec2(0.0, uTime*0.15)) * 0.6 + vnoise(vWorld.xz * 2.7) * 0.4;
+      float th = 0.3 + fn * 0.9; float f = smoothstep(th, th + 0.14, vFoam * 0.9) * 0.9;
+      vec3 foamC = mix(vec3(0.72, 0.84, 0.88), vec3(0.97, 0.99, 1.0), 0.5 + 0.5 * n.y * diff);
+      c = mix(c, foamC, f);
+      // wet sand band
+      c = mix(c, vec3(0.75,0.68,0.5), vWet);
+      // fog
+      float dist = length(uCam - vWorld);
+      c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
+      gl_FragColor = vec4(posterize(c, 14.0), 1.0);
+    }`;
+
+  // particles (whitewater + spray)
+  const VERT_PART = `
+    attribute float aSize; attribute float aAlpha; attribute float aShade;
+    varying float vAlpha; varying float vShade; uniform float uScale;
+    void main(){ vAlpha=aAlpha; vShade=aShade;
+      vec4 mv = modelViewMatrix * vec4(position,1.0);
+      gl_PointSize = clamp(aSize * uScale / -mv.z, 1.0, 40.0); if (-mv.z < 2.5) vAlpha *= max(0.0, (-mv.z - 1.0) / 1.5);
+      gl_Position = projectionMatrix * mv; }`;
+  const FRAG_PART = `
+    precision highp float; varying float vAlpha; varying float vShade; uniform vec3 uHorizon; uniform vec3 uSunCol;
+    ${FRAG_COMMON}
+    void main(){
+      vec2 p = gl_PointCoord - 0.5; float r = length(p);
+      if (r > 0.5) discard;
+      float a = vAlpha * (1.0 - smoothstep(0.25, 0.5, r));
+      if (a < bayer4(gl_FragCoord.xy) * 0.95 + 0.02) discard;
+      // lit from above-left: bright top, grey-blue underside
+      float lit = clamp(0.62 - p.y * 0.9 + p.x * 0.2, 0.0, 1.0);
+      vec3 c = mix(vec3(0.58, 0.70, 0.78), vec3(1.0, 1.0, 0.98), lit) * vShade;
+      gl_FragColor = vec4(posterize(c, 10.0), 1.0);
+    }`;
+
+  // sky dome
+  const VERT_SKY = `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }`;
+  const FRAG_SKY = `precision highp float; varying vec3 vDir; uniform vec3 uSun; uniform vec3 uHorizon; uniform vec3 uZenith;
+    ${FRAG_COMMON}
+    void main(){ float y = max(vDir.y, 0.0);
+      vec3 c = mix(uHorizon, uZenith, pow(y, 0.55));
+      float s = max(0.0, dot(normalize(vDir), uSun));
+      c += vec3(1.0,0.9,0.6) * (pow(s, 600.0) * 2.0 + pow(s, 12.0) * 0.18);
+      // pixel clouds
+      vec2 q = vDir.xz / max(0.08, vDir.y) * 1.2;
+      float cl = vnoise(q*0.9) * 0.6 + vnoise(q*2.3) * 0.4;
+      float ck = smoothstep(0.62, 0.72, cl) * smoothstep(0.02, 0.25, vDir.y) * (1.0 - smoothstep(0.5, 0.9, vDir.y));
+      c = mix(c, vec3(1.0, 1.0, 1.0), ck * 0.85);
+      if (vDir.y < 0.0) c = uHorizon;
+      gl_FragColor = vec4(posterize(c, 18.0), 1.0); }`;
+
+  // ---------------------------------------------------------------- Renderer
+  class Renderer {
+    constructor(canvas, ocean) {
+      this.canvas = canvas; this.ocean = ocean;
+      this.px = 3; // pixel size
+      const r = this.three = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+      r.setPixelRatio(1);
+      this.scene = new THREE.Scene();
+      this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.3, 4000);
+      this.sun = new THREE.Vector3(-0.45, 0.62, -0.62).normalize(); // afternoon sun out to sea: backlights the lip, face in shade
+      this.colors = { sky: new THREE.Color(0.55, 0.78, 0.95), horizon: new THREE.Color(0.78, 0.88, 0.93), zenith: new THREE.Color(0.22, 0.48, 0.86) };
+      this.time = 0;
+      this.buildSky();
+      this.buildWater();
+      this.buildIsland();
+      this.buildParticles();
+      this.buildLip();
+      const amb = new THREE.HemisphereLight(0xcfe8ff, 0x5a7a70, 0.75); this.scene.add(amb);
+      const dl = new THREE.DirectionalLight(0xfff2d8, 0.85); dl.position.copy(this.sun).multiplyScalar(100); this.scene.add(dl);
+      this.resize();
+    }
+    resize() {
+      const w = this.canvas.clientWidth || window.innerWidth, h = this.canvas.clientHeight || window.innerHeight;
+      const W = Math.max(160, Math.floor(w / this.px)), H = Math.max(90, Math.floor(h / this.px));
+      this.three.setSize(W, H, false);
+      this.camera.aspect = W / H; this.camera.updateProjectionMatrix();
+      this.partMat.uniforms.uScale.value = H / (2 * Math.tan(this.camera.fov * Math.PI / 360));
+      this.W = W; this.H = H;
+    }
+    buildSky() {
+      const geo = new THREE.SphereGeometry(3000, 32, 16);
+      this.skyMat = new THREE.ShaderMaterial({ vertexShader: VERT_SKY, fragmentShader: FRAG_SKY, side: THREE.BackSide, depthWrite: false,
+        uniforms: { uSun: { value: this.sun }, uHorizon: { value: this.colors.horizon }, uZenith: { value: this.colors.zenith } } });
+      const m = new THREE.Mesh(geo, this.skyMat); m.renderOrder = -10; m.frustumCulled = false; this.scene.add(m); this.skyMesh = m;
+      // far ocean disc (beyond the simulated grid)
+      const far = new THREE.Mesh(new THREE.RingGeometry(0, 3000, 48, 1), new THREE.MeshBasicMaterial({ color: 0x0e4a74 }));
+      far.rotation.x = -Math.PI / 2; far.position.y = -0.15; this.scene.add(far);
+      far.material.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', ''); };
+      this.farOcean = far;
+    }
+    buildWater() {
+      const pos = new Float32Array(NV * 3), nrm = new Float32Array(NV * 3);
+      this.wFoam = new Float32Array(NV); this.wDepth = new Float32Array(NV); this.wThin = new Float32Array(NV); this.wWet = new Float32Array(NV);
+      this.wEta = new Float32Array(NV);
+      for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+        const k = j * NX + i, x = WX0 + i * WDX, z = zRows[j];
+        pos[k * 3] = x; pos[k * 3 + 1] = 0; pos[k * 3 + 2] = z;
+        nrm[k * 3 + 1] = 1;
+        const d = S.depth(x, z);
+        this.wDepth[k] = d;
+        this.wWet[k] = d < 0.25 ? clamp((0.25 - d) * 3, 0, 1) : 0;
+      }
+      const idx = [];
+      for (let j = 0; j < NZ - 1; j++) for (let i = 0; i < NX - 1; i++) {
+        const a = j * NX + i, b = a + 1, c = a + NX, d = c + 1;
+        // skip quads fully on land
+        if (this.wDepth[a] < -0.6 && this.wDepth[b] < -0.6 && this.wDepth[c] < -0.6 && this.wDepth[d] < -0.6) continue;
+        idx.push(a, c, b, b, c, d);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+      g.setAttribute('aFoam', new THREE.BufferAttribute(this.wFoam, 1));
+      g.setAttribute('aDepth', new THREE.BufferAttribute(this.wDepth, 1));
+      g.setAttribute('aThin', new THREE.BufferAttribute(this.wThin, 1));
+      g.setAttribute('aWet', new THREE.BufferAttribute(this.wWet, 1));
+      g.setIndex(idx);
+      this.waterUniforms = {
+        uSun: { value: this.sun }, uSky: { value: this.colors.sky }, uHorizon: { value: this.colors.horizon },
+        uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uFogNear: { value: 250 }, uFogFar: { value: 900 },
+      };
+      const mat = new THREE.ShaderMaterial({ vertexShader: VERT_WATER, fragmentShader: FRAG_WATER, uniforms: this.waterUniforms });
+      const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; this.scene.add(mesh);
+      this.water = mesh; this.waterGeo = g;
+      g.attributes.position.setUsage(THREE.DynamicDrawUsage);
+      g.attributes.normal.setUsage(THREE.DynamicDrawUsage);
+      g.attributes.aFoam.setUsage(THREE.DynamicDrawUsage);
+      g.attributes.aThin.setUsage(THREE.DynamicDrawUsage);
+    }
+    buildIsland() {
+      // land heightfield
+      const X0 = -400, X1 = 420, Z0 = 60, Z1 = 520, D = 4;
+      const nx = (X1 - X0) / D + 1, nz = (Z1 - Z0) / D + 1;
+      const pos = [], col = [], idx = [];
+      const sand = new THREE.Color(0.93, 0.85, 0.62), grass = new THREE.Color(0.30, 0.62, 0.30), dark = new THREE.Color(0.16, 0.42, 0.24), rock = new THREE.Color(0.45, 0.42, 0.38);
+      const tmp = new THREE.Color();
+      this.landH = (x, z) => {
+        const dz = z - S.beachZ(x);
+        if (dz < 0) return -1;
+        let h = dz * 0.05;
+        const inland = sstep(25, 90, dz);
+        h += inland * (10 + 26 * Math.exp(-(((x + 40) / 150) ** 2)) * sstep(60, 220, dz) + 6 * Math.sin(x * 0.03) * Math.sin(z * 0.025 + 1) + 4 * Math.sin(x * 0.11 + z * 0.07));
+        return h;
+      };
+      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        const x = X0 + i * D, z = Z0 + j * D;
+        const h = this.landH(x, z);
+        pos.push(x, Math.max(h, -2), z);
+        const dz = z - S.beachZ(x);
+        if (dz < 18) tmp.copy(sand); else { tmp.copy(grass).lerp(dark, clamp((h - 8) / 25, 0, 1)); if (h > 30) tmp.lerp(rock, 0.4); }
+        tmp.offsetHSL(0, 0, (Math.sin(x * 1.7 + z * 2.3) * 0.5) * 0.03);
+        col.push(tmp.r, tmp.g, tmp.b);
+      }
+      for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i; idx.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1); }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setIndex(idx); g.computeVertexNormals();
+      const land = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+      this.scene.add(land);
+      // palms
+      const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 1, 5); trunkGeo.translate(0, 0.5, 0);
+      const leafGeo = new THREE.ConeGeometry(0.9, 3.6, 4, 1, true); leafGeo.rotateX(Math.PI / 2); leafGeo.translate(0, 0, 1.6); leafGeo.scale(1, 0.25, 1);
+      const trunkMat = new THREE.MeshLambertMaterial({ color: 0x8a6a45, flatShading: true });
+      const leafMat = new THREE.MeshLambertMaterial({ color: 0x2f8a3c, flatShading: true, side: THREE.DoubleSide });
+      const rng = S.mulberry(77);
+      const palms = new THREE.Group();
+      for (let n = 0; n < 140; n++) {
+        const x = -300 + rng() * 620;
+        const z = S.beachZ(x) + 14 + rng() * (n < 90 ? 30 : 140);
+        const h0 = this.landH(x, z); if (h0 < 0) continue;
+        const ht = 7 + rng() * 6;
+        const p = new THREE.Group(); p.position.set(x, h0, z);
+        const lean = (rng() - 0.3) * 0.35;
+        // curved trunk in 3 segments
+        let top = new THREE.Vector3(0, 0, 0); let ang = 0;
+        for (let s = 0; s < 3; s++) {
+          const seg = new THREE.Mesh(trunkGeo, trunkMat); seg.scale.set(1 - s * 0.15, ht / 3, 1 - s * 0.15);
+          ang += lean; seg.position.copy(top); seg.rotation.z = ang; p.add(seg);
+          top = top.clone().add(new THREE.Vector3(-Math.sin(ang) * ht / 3, Math.cos(ang) * ht / 3, 0));
+        }
+        for (let l = 0; l < 7; l++) {
+          const leaf = new THREE.Mesh(leafGeo, leafMat); leaf.position.copy(top);
+          leaf.rotation.set(0.35 + rng() * 0.3, (l / 7) * Math.PI * 2 + rng() * 0.4, 0, 'YXZ');
+          p.add(leaf);
+        }
+        p.rotation.y = rng() * Math.PI * 2;
+        palms.add(p);
+      }
+      this.scene.add(palms);
+      // a few rocks on the reef edge at the channel
+      const rockMat = new THREE.MeshLambertMaterial({ color: 0x6b6258, flatShading: true });
+      for (let n = 0; n < 12; n++) {
+        const x = -130 + rng() * 40, z = S.beachZ(x) - 4 + rng() * 6;
+        const rk = new THREE.Mesh(new THREE.DodecahedronGeometry(1 + rng() * 2.5, 0), rockMat); rk.position.set(x, 0, z); this.scene.add(rk);
+      }
+    }
+    buildParticles() {
+      const N = this.PMAX = 14000;
+      this.pPos = new Float32Array(N * 3); this.pVel = new Float32Array(N * 3);
+      this.pSize = new Float32Array(N); this.pAlpha = new Float32Array(N); this.pShade = new Float32Array(N);
+      this.pLife = new Float32Array(N); this.pAge = new Float32Array(N); this.pGrow = new Float32Array(N); this.pKind = new Uint8Array(N);
+      this.pDrag = new Float32Array(N);
+      this.pCount = 0;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(this.pPos, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aSize', new THREE.BufferAttribute(this.pSize, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aAlpha', new THREE.BufferAttribute(this.pAlpha, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aShade', new THREE.BufferAttribute(this.pShade, 1).setUsage(THREE.DynamicDrawUsage));
+      this.partMat = new THREE.ShaderMaterial({ vertexShader: VERT_PART, fragmentShader: FRAG_PART, uniforms: { uScale: { value: 300 }, uHorizon: { value: this.colors.horizon }, uSunCol: { value: new THREE.Color(1, 1, 1) } } });
+      const pts = new THREE.Points(g, this.partMat); pts.frustumCulled = false; this.scene.add(pts);
+      this.partGeo = g; this.points = pts;
+    }
+    spawn(x, y, z, vx, vy, vz, size, life, grow, kind, shade, drag) {
+      let i;
+      if (this.pCount < this.PMAX) i = this.pCount++;
+      else { i = (Math.random() * this.PMAX) | 0; }
+      this.pPos[i * 3] = x; this.pPos[i * 3 + 1] = y; this.pPos[i * 3 + 2] = z;
+      this.pVel[i * 3] = vx; this.pVel[i * 3 + 1] = vy; this.pVel[i * 3 + 2] = vz;
+      this.pSize[i] = size; this.pLife[i] = life; this.pAge[i] = 0; this.pGrow[i] = grow; this.pKind[i] = kind; this.pShade[i] = shade || 1;
+      this.pDrag[i] = drag === undefined ? 1.2 : drag; this.pAlpha[i] = 1;
+    }
+    buildLip() {
+      // throwing lip curtain: NX columns x LS segments, two-sided water material
+      const LS = this.LS = 9;
+      const n = NX * LS;
+      this.lipPos = new Float32Array(n * 3); this.lipAlpha = new Float32Array(n);
+      this.lipNrm = new Float32Array(n * 3);
+      const idx = [];
+      for (let i = 0; i < NX - 1; i++) for (let s = 0; s < LS - 1; s++) {
+        const a = i * LS + s, b = a + 1, c = a + LS, d = c + 1; idx.push(a, c, b, b, c, d);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(this.lipPos, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('normal', new THREE.BufferAttribute(this.lipNrm, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aA', new THREE.BufferAttribute(this.lipAlpha, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setIndex(idx);
+      const mat = new THREE.ShaderMaterial({
+        side: THREE.DoubleSide, uniforms: this.waterUniforms,
+        vertexShader: `attribute float aA; varying float vA; varying vec3 vW; varying vec3 vN; void main(){ vA=aA; vec4 wp=modelMatrix*vec4(position,1.0); vW=wp.xyz; vN=normal; gl_Position=projectionMatrix*viewMatrix*wp; }`,
+        fragmentShader: `precision highp float; uniform vec3 uSun; uniform vec3 uCam; uniform vec3 uSky; uniform float uTime; uniform vec3 uHorizon; uniform float uFogNear; uniform float uFogFar;
+          varying float vA; varying vec3 vW; varying vec3 vN; ${FRAG_COMMON}
+          void main(){ if (vA < 0.02) discard; if (vA < 0.999 && vA < bayer4(gl_FragCoord.xy)) discard;
+            vec3 n = normalize(vN); vec3 v = normalize(uCam - vW); if (dot(n,v) < 0.0) n = -n;
+            float back = 0.5 + 0.5*max(0.0, dot(-uSun, v));
+            vec3 c = mix(vec3(0.05,0.36,0.46), vec3(0.30,0.85,0.66), 0.75*back);
+            c *= 0.65 + 0.35*max(0.0, dot(n, uSun));
+            float fres = pow(1.0 - abs(dot(n, v)), 3.0); c = mix(c, uSky, fres*0.35);
+            float st = vnoise(vW.xz*vec2(2.0,0.5) + vec2(0.0, uTime*2.0)); c = mix(c, vec3(0.85,0.95,0.97), smoothstep(0.8, 0.97, st)*0.35);
+            float dist = length(uCam - vW); c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
+            gl_FragColor = vec4(posterize(c, 14.0), 1.0); }`,
+      });
+      const m = new THREE.Mesh(g, mat); m.frustumCulled = false; this.scene.add(m);
+      this.lipGeo = g;
+    }
+
+    // ------------------------------------------------------------ per frame
+    updateWater(dt) {
+      const oc = this.ocean;
+      const pos = this.waterGeo.attributes.position.array, nrm = this.waterGeo.attributes.normal.array;
+      const eta = this.wEta, thin = this.wThin, foam = this.wFoam;
+      eta.fill(0); thin.fill(0);
+      const fdec = Math.exp(-dt / 4.5);
+      for (let k = 0; k < NV; k++) foam[k] *= fdec;
+      for (const w of oc.waves) {
+        if (w.minZ > 200) continue;
+        for (let i = 0; i < NX; i++) {
+          const x = WX0 + i * WDX; const c = Math.round(x - S.COLX0);
+          if (c < 0 || c >= S.NCOL || !w.colOk[c]) continue;
+          const H = w.colH[c]; const Hw = w.colHw[c];
+          if (H < 0.02 && Hw < 0.05) continue;
+          const zc = w.colZ[c], L = w.colL[c], age = w.colAge[c], r = w.colR[c];
+          const p = S.profileParams(H, L, r, age, Hw);
+          const nz = Math.max(0.3, w.colDz[c]);
+          const zA = zc - p.wb / nz, zB = zc + p.wf / nz;
+          let j = zRowIndex(zA);
+          const broken = age >= 0;
+          const diss = w.colDiss[c];
+          for (; j < NZ && zRows[j] <= zB; j++) {
+            const d = (zRows[j] - zc) * nz;
+            const e = S.shape(d, H, p.wb, p.wf, p.n, p.nb);
+            const k = j * NX + i;
+            eta[k] += e;
+            if (!broken) {
+              // thin, lit water near the top of a steep face
+              if (d > -0.8 && d < p.wf * 0.55) thin[k] = Math.max(thin[k], r * r * (1 - Math.abs(d + 0.1) / (p.wf * 0.6)) * clamp(H / 1.2, 0, 1));
+            } else {
+              // foam: bore front and trail
+              const front = d > -1.5 && d < p.wf + 0.3 ? 1 : 0;
+              const trail = d < 0 ? Math.exp(d / (6 + age * 2)) : 0;
+              const add = (front * clamp(Hw * 0.6 + diss * 0.4, 0, 1.5) + trail * clamp(Hw, 0, 2) * 0.08) * dt * 1.6;
+              foam[k] = Math.min(1.1, foam[k] + add);
+            }
+          }
+        }
+      }
+      // lagoon chop + tiny ripples so flat water isn't dead
+      const t = this.time;
+      for (let j = 0; j < NZ; j++) {
+        const z = zRows[j];
+        for (let i = 0; i < NX; i++) {
+          const k = j * NX + i, x = WX0 + i * WDX;
+          let e = eta[k];
+          const d = this.wDepth[k];
+          if (d < 0.05) e = Math.max(e, 0) * clamp(d * 10 + 0.5, 0, 1);
+          e += 0.035 * Math.sin(x * 0.7 + t * 2.1 + z * 0.3) + 0.03 * Math.sin(z * 0.9 - t * 1.7 + x * 0.2);
+          pos[k * 3 + 1] = e - (d < 0 ? 0.3 : 0);
+        }
+      }
+      // normals by finite differences
+      for (let j = 0; j < NZ; j++) {
+        const j0 = j > 0 ? j - 1 : j, j1 = j < NZ - 1 ? j + 1 : j;
+        const dzr = zRows[j1] - zRows[j0];
+        for (let i = 0; i < NX; i++) {
+          const i0 = i > 0 ? i - 1 : i, i1 = i < NX - 1 ? i + 1 : i;
+          const k = j * NX + i;
+          const hx = (pos[(j * NX + i1) * 3 + 1] - pos[(j * NX + i0) * 3 + 1]) / ((i1 - i0) * WDX);
+          const hz = (pos[(j1 * NX + i) * 3 + 1] - pos[(j0 * NX + i) * 3 + 1]) / dzr;
+          const l = 1 / Math.sqrt(hx * hx + 1 + hz * hz);
+          nrm[k * 3] = -hx * l; nrm[k * 3 + 1] = l; nrm[k * 3 + 2] = -hz * l;
+        }
+      }
+      const at = this.waterGeo.attributes;
+      at.position.needsUpdate = true; at.normal.needsUpdate = true; at.aFoam.needsUpdate = true; at.aThin.needsUpdate = true;
+    }
+
+    updateLipAndWhitewater(dt, camPos) {
+      const oc = this.ocean, LS = this.LS;
+      const lp = this.lipPos, la = this.lipAlpha, ln = this.lipNrm;
+      la.fill(0);
+      const rnd = Math.random;
+      for (const w of oc.waves) {
+        if (w.minZ > 200) continue;
+        for (let i = 0; i < NX; i++) {
+          const x = WX0 + i * WDX; const c = Math.round(x - S.COLX0);
+          if (c < 0 || c >= S.NCOL || !w.colOk[c]) continue;
+          const age = w.colAge[c];
+          const H = w.colH[c], Hw = w.colHw[c];
+          const nx = w.colDx[c], nz = w.colDz[c];
+          const zc = w.colZ[c];
+          const cc = w.colC[c];
+          const dist2 = (x - camPos.x) ** 2 + (zc - camPos.z) ** 2;
+          const lod = dist2 > 260 * 260 ? 0.15 : dist2 > 140 * 140 ? 0.4 : 1;
+          if (age < 0) {
+            // feathering spray off a crest about to pitch (offshore wind blows it back)
+            const r = w.colR[c];
+            if (r > 0.88 && H > 0.8 && rnd() < (r - 0.88) * 6 * dt * 30 * lod) {
+              this.spawn(x + rnd() - 0.5, H * (0.95 + rnd() * 0.1), zc, -nx * 2, 1.5 + rnd() * 2, -nz * (3 + rnd() * 3), 0.35 + rnd() * 0.3, 0.6 + rnd() * 0.5, 0.6, 2, 1.0, 0.4);
+            }
+            continue;
+          }
+          const xi = w.colXi[c], Hb = w.colHb[c];
+          const plunge = clamp((xi - 0.3) / 0.8, 0.15, 1); // Iribarren -> plunging intensity
+          // ---- lip curtain
+          const tImp = Math.sqrt(2 * 0.9 * Hb / 9.81) * (0.9 + 0.3 * plunge); // time for the lip to fall
+          if (age < tImp + 0.35 && Hb > 0.5) {
+            const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw);
+            const vj = cc * (0.18 + 0.32 * plunge); // jet speed relative to the crest
+            const ta = Math.min(age, tImp);
+            const tipD = vj * ta * 1.0 + 0.15;
+            const top = Math.max(H, Hb * 0.95);
+            const tipY = top - 0.5 * 9.81 * ta * ta * 0.85;
+            const fade = age < tImp ? 1 : 1 - (age - tImp) / 0.35;
+            const growIn = clamp(age / 0.08, 0, 1);
+            for (let s = 0; s < LS; s++) {
+              const u = s / (LS - 1);
+              // curtain path: rises slightly over the crest then arcs down to the tip
+              const dd = -0.25 + (tipD + 0.25) * u;
+              const yy = top + 0.18 * Hb * Math.sin(u * Math.PI) * (1 - u) + (tipY - top) * u * u;
+              const k = i * LS + s;
+              lp[k * 3] = x + nx * dd; lp[k * 3 + 1] = Math.max(yy, -0.2); lp[k * 3 + 2] = zc + nz * dd;
+              la[k] = fade * growIn;
+              // normal ~ perpendicular to the curtain in the d-y plane
+              const ty = (tipY - top) * 2 * u + 0.18 * Hb * Math.PI * Math.cos(u * Math.PI) * (1 - u), td = tipD + 0.25;
+              const l = Math.hypot(ty, td) || 1;
+              ln[k * 3] = nx * (-ty / l); ln[k * 3 + 1] = td / l; ln[k * 3 + 2] = nz * (-ty / l);
+            }
+            // impact: the lip hits the flats -> explosion of whitewater (large)
+            if (age > tImp * 0.8 && age < tImp + 0.45) {
+              const n = (5 + 8 * plunge) * Hb * dt * 30 * lod;
+              for (let q = 0; q < n; q++) {
+                const dd = tipD + (rnd() - 0.4) * 1.6;
+                const up = Math.sqrt(2 * 9.81 * Hb * (0.7 + 1.3 * plunge)) * (0.35 + rnd() * 0.8);
+                const fw = (rnd() - 0.3) * 2.5;
+                this.spawn(x + rnd() - 0.5, 0.2 + rnd() * 0.6, zc + nz * dd, nx * (cc * 0.75 + fw) + (rnd() - 0.5) * 1.2, up, nz * (cc * 0.75 + fw) + (rnd() - 0.5) * 1.2,
+                  0.5 + rnd() * 0.7 * Hb, 1.0 + rnd() * 1.4, 0.9 + rnd() * 0.8, 0, 0.9 + rnd() * 0.1, 1.5);
+              }
+              // fine mist blown back by the wind
+              if (rnd() < 0.5 * lod) this.spawn(x, Hb * (0.6 + rnd() * 0.6), zc + nz * tipD, -nx * 1.5, 1.5 + rnd(), -nz * 1.5 + 0.3, 1.5 + rnd() * 1.5, 1.6 + rnd(), 1.5, 2, 1.0, 0.6);
+            }
+          }
+          // ---- rolling whitewater pile at the bore front
+          if (Hw > 0.15) {
+            const n = Hw * (2.6 + w.colDiss[c] * 1.5) * dt * 30 * lod * (age < 2.5 ? 1.0 : 0.6);
+            for (let q = 0; q < n; q++) {
+              const dd = (rnd() - 0.6) * (1.0 + Hw * 0.7);
+              const hgt = Math.pow(rnd(), 0.8) * Hw * 1.15;
+              this.spawn(x + rnd() - 0.5, hgt, zc + nz * dd,
+                nx * cc * (0.75 + rnd() * 0.3), 0.3 + rnd() * 1.8 * Math.sqrt(Hw), nz * cc * (0.75 + rnd() * 0.3),
+                0.5 + rnd() * 0.8 * Math.min(2.2, Hw), 0.7 + rnd() * 1.1, 0.7, 1, 0.84 + rnd() * 0.16, 1.6);
+            }
+          }
+        }
+      }
+      // inactive lip columns: collapse onto an active neighbour (no stretched triangles)
+      for (let i = 0; i < NX; i++) {
+        if (la[i * LS] > 0) continue;
+        const src = (i > 0 && la[(i - 1) * LS] > 0) ? i - 1 : (i < NX - 1 && la[(i + 1) * LS] > 0) ? i + 1 : -1;
+        for (let s = 0; s < LS; s++) {
+          const k = i * LS + s;
+          if (src >= 0) { const q = src * LS + s; lp[k * 3] = lp[q * 3]; lp[k * 3 + 1] = lp[q * 3 + 1]; lp[k * 3 + 2] = lp[q * 3 + 2]; }
+          else { lp[k * 3 + 1] = -50; }
+        }
+      }
+      // integrate particles
+      const P = this.pPos, V = this.pVel;
+      let n = this.pCount;
+      for (let i = 0; i < n; i++) {
+        this.pAge[i] += dt;
+        const a = this.pAge[i], L = this.pLife[i];
+        if (a >= L) { // swap-remove
+          n--; this._copyP(n, i); i--; continue;
+        }
+        const kind = this.pKind[i];
+        const drag = this.pDrag[i];
+        const gy = kind === 2 ? -4 : -9.81 * 0.75;
+        V[i * 3] *= 1 - drag * dt * 0.5; V[i * 3 + 2] *= 1 - drag * dt * 0.5;
+        V[i * 3 + 1] = V[i * 3 + 1] * (1 - drag * dt * 0.3) + gy * dt;
+        P[i * 3] += V[i * 3] * dt; P[i * 3 + 1] += V[i * 3 + 1] * dt; P[i * 3 + 2] += V[i * 3 + 2] * dt;
+        // settle on the water: foam can't sink
+        if (P[i * 3 + 1] < 0.05) { P[i * 3 + 1] = 0.05; if (V[i * 3 + 1] < 0) V[i * 3 + 1] *= -0.1; }
+        const t = a / L;
+        this.pAlpha[i] = t < 0.1 ? t * 10 : t > 0.6 ? (1 - t) / 0.4 : 1;
+      }
+      this.pCount = n;
+      // sizes grow with age (billowing)
+      const g = this.partGeo;
+      g.setDrawRange(0, n);
+      g.attributes.position.needsUpdate = true; g.attributes.aAlpha.needsUpdate = true;
+      g.attributes.aSize.needsUpdate = true; g.attributes.aShade.needsUpdate = true;
+      this.lipGeo.attributes.position.needsUpdate = true; this.lipGeo.attributes.aA.needsUpdate = true; this.lipGeo.attributes.normal.needsUpdate = true;
+    }
+    _copyP(src, dst) {
+      if (src === dst) return;
+      for (let k = 0; k < 3; k++) { this.pPos[dst * 3 + k] = this.pPos[src * 3 + k]; this.pVel[dst * 3 + k] = this.pVel[src * 3 + k]; }
+      this.pSize[dst] = this.pSize[src]; this.pAlpha[dst] = this.pAlpha[src]; this.pShade[dst] = this.pShade[src];
+      this.pLife[dst] = this.pLife[src]; this.pAge[dst] = this.pAge[src]; this.pGrow[dst] = this.pGrow[src];
+      this.pKind[dst] = this.pKind[src]; this.pDrag[dst] = this.pDrag[src];
+    }
+    growParticles(dt) {
+      for (let i = 0; i < this.pCount; i++) this.pSize[i] += this.pGrow[i] * dt;
+    }
+    render(dt, camPos) {
+      this.time += dt;
+      this.waterUniforms.uTime.value = this.time;
+      this.waterUniforms.uCam.value.copy(this.camera.position);
+      this.skyMesh.position.copy(this.camera.position);
+      this.updateWater(dt);
+      this.updateLipAndWhitewater(dt, this.camera.position);
+      this.growParticles(dt);
+      this.three.render(this.scene, this.camera);
+    }
+  }
+
+  root.SurfRender = { Renderer, WX0, WX1, zRows };
+})(typeof window !== 'undefined' ? window : globalThis);

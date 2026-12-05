@@ -1,0 +1,1819 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reef Pass — surf physics</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Silkscreen&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a sun-bleached surf-shop arcade cabinet. IDEA: an old surf-check board on a reef pass.
+   PICTURE: the live game view, full bleed. COLOUR: reef turquoise, deep channel navy, sunset orange accent.
+   TYPE: Silkscreen pixel caps for titles/readouts, Space Grotesk for text. LAYOUT: HUD hugs corners, game owns the screen. */
+:root{color-scheme:dark;--ink:#f4fbff;--navy:#062a44;--teal:#1fb5b0;--sun:#ff7a2f;--sand:#f2deb0}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#062a44;color:var(--ink);font:15px/1.45 "Space Grotesk",system-ui,sans-serif;overflow:hidden}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated;image-rendering:crisp-edges}
+.px{font-family:Silkscreen,monospace;letter-spacing:.02em}
+.panel{position:fixed;background:rgba(4,30,48,.72);border:2px solid rgba(255,255,255,.14);border-radius:6px;padding:10px 12px;backdrop-filter:blur(2px)}
+#ridePanel{left:12px;top:12px;display:none}
+#ridePanel .row{display:flex;gap:16px}
+#ridePanel .big{font-size:34px;line-height:1}
+#ridePanel small{display:block;font-size:11px;opacity:.7;text-transform:lowercase}
+#bal{width:150px;height:8px;background:rgba(255,255,255,.15);border-radius:4px;margin-top:8px;overflow:hidden}#balBar{height:100%;width:0}
+#lineupPanel{right:12px;top:12px;width:300px;display:none}
+#lineupPanel h2{margin:0 0 6px;font-size:16px}
+#waveList{list-style:none;margin:0;padding:0}
+#waveList li{display:grid;grid-template-columns:52px 46px 1fr 40px;gap:6px;padding:5px 6px;border-radius:4px;font-size:13px;align-items:baseline}
+#waveList li b{font-family:Silkscreen,monospace;font-weight:400;font-size:15px}
+#waveList li span,#waveList li i{opacity:.75;font-style:normal;text-align:right}
+#waveList li.set em{color:var(--sand);font-style:normal}#waveList li em{font-style:normal;opacity:.85}
+#waveList li.sel{background:var(--sun);color:#1b0d04}#waveList li.sel span,#waveList li.sel i{opacity:1}#waveList li.sel em{color:#1b0d04}
+#waveList li.none{display:block;opacity:.7}
+.hint{font-size:12px;opacity:.8;margin-top:8px}
+kbd{font-family:Silkscreen,monospace;font-size:11px;background:rgba(255,255,255,.14);border-radius:3px;padding:1px 5px}
+#mini{position:fixed;right:12px;bottom:12px;width:120px;height:207px;border:2px solid rgba(255,255,255,.2);border-radius:6px;image-rendering:pixelated}
+#msg{position:fixed;left:50%;top:22%;transform:translateX(-50%);font-family:Silkscreen,monospace;font-size:clamp(16px,2.6vw,28px);text-align:center;text-shadow:0 2px 0 #062a44,0 0 12px rgba(0,0,0,.4);transition:opacity .3s;pointer-events:none;width:90vw}
+#prompt{position:fixed;left:50%;bottom:18%;transform:translateX(-50%);font-size:16px;text-shadow:0 1px 3px #000;pointer-events:none;text-align:center}
+#prompt.hot{font-family:Silkscreen,monospace;font-size:28px;color:#ffd23a}
+#popups{position:fixed;left:50%;top:34%;transform:translateX(-50%);text-align:center;pointer-events:none}
+#popups div{font-family:Silkscreen,monospace;font-size:18px;color:#fff;text-shadow:0 2px 0 var(--sun)}
+#tube{position:fixed;left:50%;top:14%;transform:translateX(-50%);font-family:Silkscreen,monospace;font-size:24px;color:#9ff4d8;opacity:0;transition:opacity .2s;text-shadow:0 2px 0 #062a44}
+#under{position:fixed;inset:0;background:radial-gradient(ellipse at 50% 30%,rgba(40,140,170,.55),rgba(3,30,50,.95));opacity:0;transition:opacity .4s;pointer-events:none}
+#fps{position:fixed;left:12px;bottom:8px;font-size:11px;opacity:.5}#stats{position:fixed;left:70px;bottom:8px;font-size:11px;opacity:.7}
+#title{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(180deg,rgba(6,42,68,.2),rgba(6,42,68,.85));transition:opacity .5s}
+#title.hide{opacity:0;pointer-events:none}
+.card{max-width:640px;width:calc(100% - 32px);padding:28px}
+.card h1{font-family:Silkscreen,monospace;font-weight:400;font-size:clamp(34px,6vw,52px);line-height:1.05;margin:0 0 6px;color:var(--sand);text-shadow:0 4px 0 var(--sun)}
+.card p{margin:8px 0;max-width:62ch}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px 18px;margin:14px 0;font-size:13px}
+button{font:inherit;font-family:Silkscreen,monospace;font-size:18px;background:var(--sun);color:#1b0d04;border:0;border-radius:6px;padding:12px 22px;min-height:44px;cursor:pointer;box-shadow:0 4px 0 #a8461a}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#summary{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.96);width:min(420px,calc(100% - 24px));opacity:0;pointer-events:none;transition:.25s}
+#summary.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#sumTitle{font-family:Silkscreen,monospace;font-size:20px;margin:0 0 10px}#sumTitle.good{color:#7ff0a0}#sumTitle.bad{color:#ffb08a}
+#sumBody div{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid rgba(255,255,255,.08)}#sumBody span{opacity:.75}
+#sumBody .score b{font-family:Silkscreen,monospace;font-size:22px;color:var(--sand)}
+#help{position:fixed;left:12px;top:50%;transform:translateY(-50%);max-width:360px;display:none;font-size:13px;max-height:80vh;overflow:auto}#help.show{display:block}
+#help h3{margin:4px 0;font-size:14px;color:var(--sand)}#help p{margin:4px 0 8px}
+#touch{position:fixed;left:0;right:0;bottom:12px;display:none;justify-content:space-between;padding:0 12px;pointer-events:none}
+#touch div{display:flex;gap:8px;pointer-events:auto}
+#touch button{width:56px;height:56px;padding:0;font-size:20px;opacity:.8}
+@media (pointer:coarse){#touch{display:flex}#mini{bottom:84px}}
+@media(max-width:600px){#lineupPanel{width:auto;left:12px;right:12px;top:auto;bottom:84px}#ridePanel .big{font-size:24px}#mini{width:84px;height:145px}}
+</style></head><body>
+<canvas id="view"></canvas>
+<div id="under"></div>
+<div id="ridePanel" class="panel">
+  <div class="row"><div><span class="big px" id="spd">0</span><small>km/h</small></div><div><span class="big px" id="rail">0°</span><small>rail</small></div><div><span class="big px" id="gl">1.0g</span><small>load</small></div><div><span class="big px" id="rt">0.0s</span><small>ride</small></div></div>
+  <div id="bal"><div id="balBar"></div></div><small style="opacity:.6;font-size:11px">balance</small>
+</div>
+<div id="lineupPanel" class="panel">
+  <h2 class="px">Incoming</h2>
+  <ul id="waveList"></ul>
+  <div class="hint"><kbd>↑</kbd><kbd>↓</kbd> pick a wave · <kbd>Space</kbd> go · <kbd>←</kbd><kbd>→</kbd> takeoff spot: <b id="takeSpot"></b> · hold <kbd>T</kbd> to fast-forward the lull</div>
+</div>
+<canvas id="mini" width="180" height="310"></canvas>
+<div id="msg"></div><div id="prompt"></div><div id="popups"></div><div id="tube">IN THE BARREL</div>
+<div id="summary" class="panel"><h3 id="sumTitle"></h3><div id="sumBody"></div><div class="hint">Press <kbd>Space</kbd> to paddle back out</div></div>
+<div id="help" class="panel">
+  <h3>How the wave works</h3>
+  <p>Swell (13 s period) is spawned 700 m offshore in sets of 4-7 waves with lulls between. Each crest is a line whose every point moves at the local linear-wave speed for the depth under it, so it refracts (Snell) around the reef. Wave energy flux is conserved along the crest, which gives shoaling and the focusing at the peak.</p>
+  <p>A column breaks when its height passes about 0.8-1.0 x the depth (steeper reef = higher index). The Iribarren number at that moment decides how hard the lip throws. The angled ledge makes the break peel toward the channel at about 7 m/s for roughly 11 s.</p>
+  <h3>How the board works</h3>
+  <p>Gravity pulls you down the moving face. Fins resist sideways slip, so the board carves on its rail: turn radius shrinks as you lay the rail over, but only if you have the speed to hold the lean. Too much lean for your speed, or too little, drains the balance bar. Weight forward trims, weight back pivots and stalls.</p>
+  <h3>Keys</h3>
+  <p><kbd>←</kbd><kbd>→</kbd> lean on a rail · <kbd>↑</kbd> weight forward / paddle hard · <kbd>↓</kbd> weight back · <kbd>Space</kbd> pop up · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
+</div>
+<div id="title"><div class="card panel">
+  <h1>Reef Pass</h1>
+  <p>A left-hand reef pass off a small island. Pick a wave from the set, get planked into position, paddle in, and draw lines with your rail all the way to the channel.</p>
+  <div class="keys">
+    <div><kbd>↑</kbd><kbd>↓</kbd> choose wave, <kbd>Space</kbd> go</div>
+    <div><kbd>←</kbd><kbd>→</kbd> lean onto a rail</div>
+    <div><kbd>↑</kbd> weight forward · <kbd>↓</kbd> back</div>
+    <div><kbd>C</kbd> camera · <kbd>H</kbd> physics notes</div>
+  </div>
+  <p style="opacity:.75;font-size:13px">Turns need speed: lay the rail down in the pit, ride up the face, redirect. Don't get caught by the lip.</p>
+  <button id="startBtn">Paddle out</button>
+</div></div>
+<div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⏎</button></div></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v1</div><div id="stats"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ============================================================================
+//  SURF PHYSICS CORE
+//  Wave model: linear-dispersion ray tracing (refraction + shoaling via energy
+//  flux conservation along wave crests), depth-limited breaking with a
+//  breaker index, Iribarren-number breaker type, bore decay over the reef.
+//  Surfer model: planing board on a moving heightfield with gravity, orbital
+//  water velocity, rail grip, carve radius, rider balance and inertia.
+//  Coordinates: x alongshore (m), z cross-shore (+ toward the island), y up.
+// ============================================================================
+(function (root) {
+  'use strict';
+  const g = 9.81;
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+  // ---------------------------------------------------------------- dispersion
+  // omega^2 = g k tanh(k h).  Tabulate phase speed c and group speed cg vs depth.
+  const T_SWELL = 13;
+  const DH = 0.05, NH = 1600; // 0..80 m
+  const cTab = new Float32Array(NH), cgTab = new Float32Array(NH);
+  (function build() {
+    const w = 2 * Math.PI / T_SWELL;
+    for (let i = 0; i < NH; i++) {
+      const h = Math.max(0.1, i * DH);
+      let k = Math.max(w * w / g, w / Math.sqrt(g * h));
+      for (let it = 0; it < 40; it++) {
+        const t = Math.tanh(k * h);
+        const f = g * k * t - w * w;
+        const df = g * t + g * k * h * (1 - t * t);
+        k -= f / df;
+      }
+      const c = w / k;
+      const kh2 = 2 * k * h;
+      const n = kh2 > 30 ? 0.5 : 0.5 * (1 + kh2 / Math.sinh(kh2));
+      cTab[i] = c; cgTab[i] = c * n;
+    }
+  })();
+  function cOf(h) { const f = clamp(h, 0.1, 79.9) / DH; const i = f | 0; const t = f - i; return cTab[i] + (cTab[i + 1] - cTab[i]) * t; }
+  function cgOf(h) { const f = clamp(h, 0.1, 79.9) / DH; const i = f | 0; const t = f - i; return cgTab[i] + (cgTab[i + 1] - cgTab[i]) * t; }
+  const C_DEEP = cOf(79), L0 = g * T_SWELL * T_SWELL / (2 * Math.PI);
+
+  // ---------------------------------------------------------------- bathymetry
+  // A left-hand reef pass: peak at the outer tip of the reef (x~0, z~-30),
+  // reef edge angled ~40 deg back toward the island, ends abruptly at a deep
+  // channel (x>~80).  Offshore spur focuses energy onto the peak.
+  const REEF = {
+    peakX: 0, peakZ: -40,
+    edgeAngle: 65,    // reef edge right of the peak, degrees from the swell crest
+    endS: 70,         // along-edge length of the reef before it drops into the channel
+    platform: 4.8,    // reef platform depth in front of the breaking ledge
+    platZ: -110,      // offshore edge of the platform (parallel to the swell)
+    shelf: 14,        // island shelf depth
+    hr: 1.5, slope: 0.1, chan: 4.8,
+  };
+  const EA = REEF.edgeAngle * Math.PI / 180;
+  const EDGE_TX = Math.cos(EA), EDGE_TZ = Math.sin(EA); // unit vector along the reef edge
+  const REEF_END = [REEF.peakX + EDGE_TX * REEF.endS, REEF.peakZ + EDGE_TZ * REEF.endS];
+  // reef flat polygon (inside = reef). Ocean-facing edge runs left arm -> peak -> end.
+  const REEF_POLY = [
+    [-110, 175], [-80, 70], [-52, 22], [-32, -10], [-16, -31], [-6, -38.5], [REEF.peakX, REEF.peakZ],
+    [REEF.peakX + EDGE_TX * 6, REEF.peakZ + EDGE_TZ * 6 - 0.6],
+    [REEF_END[0], REEF_END[1]], [REEF_END[0] - 6, REEF_END[1] + 30], [REEF_END[0] - 12, 175],
+  ];
+  function polySD(x, z, P) { // signed distance, + inside
+    let d = 1e9, inside = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+      const ax = P[j][0], az = P[j][1], bx = P[i][0], bz = P[i][1];
+      const ex = bx - ax, ez = bz - az, wx = x - ax, wz = z - az;
+      const t = clamp((wx * ex + wz * ez) / (ex * ex + ez * ez), 0, 1);
+      const dx = wx - ex * t, dz = wz - ez * t; d = Math.min(d, dx * dx + dz * dz);
+      if ((az > z) !== (bz > z) && x < ax + (z - az) / (bz - az) * ex) inside = !inside;
+    }
+    return inside ? Math.sqrt(d) : -Math.sqrt(d);
+  }
+  function reefEdgeZ(x) { return x < 0 ? REEF.peakZ + 0.07 * x * x : REEF.peakZ + x * EDGE_TZ / EDGE_TX; }
+  function beachZ(x) { return 150 + 10 * Math.sin(x / 47) + 6 * Math.sin(x / 13 + 1) + 0.004 * (x + 10) * (x + 10); }
+  function noise2(x, z) { // cheap smooth value noise for coral heads
+    return Math.sin(x * 0.37 + Math.sin(z * 0.21) * 2) * Math.sin(z * 0.31 + Math.sin(x * 0.17) * 2);
+  }
+  function oceanBase(z) { return z > -260 ? REEF.shelf : Math.min(45, REEF.shelf + (-260 - z) * 0.08); }
+  function depthRaw(x, z) {
+    let h = oceanBase(z);
+    // reef platform: offshore edge parallel to the swell, so it shoals without bending
+    h = lerp(REEF.platform, h, sstep(0, 28, REEF.platZ - z));
+    const u = polySD(x, z, REEF_POLY);
+    // channel: deep water beside the inner reef, beyond the reef's end
+    const sAlong = (x - REEF.peakX) * EDGE_TX + (z - REEF.peakZ) * EDGE_TZ;
+    const chan = sstep(-28, -60, u) * sstep(-60, -10, z) * sstep(REEF.endS * 0.5, REEF.endS, sAlong + 20);
+    h = lerp(h, Math.max(h, REEF.chan), chan);
+    if (u < 0) {
+      h = Math.min(h, REEF.hr + REEF.slope * -u);
+    } else {
+      const flat = REEF.hr - 0.3 * sstep(5, 30, u) + 0.25 * noise2(x, z);
+      h = lerp(flat, 3.0, sstep(60, 85, u));
+    }
+    // island shore
+    const zb = beachZ(x);
+    const dz = zb - z;
+    if (dz < 40) h = Math.min(h, dz * 0.075 - (dz < 0 ? -dz * 0.04 : 0));
+    return h;
+  }
+
+  // gridded depth + celerity with gradients
+  const GX0 = -260, GX1 = 360, GZ0 = -700, GZ1 = 240, GD = 1;
+  const GW = ((GX1 - GX0) / GD) | 0, GH = ((GZ1 - GZ0) / GD) | 0;
+  const depthGrid = new Float32Array(GW * GH);
+  const cGrid = new Float32Array(GW * GH);
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+    const h = depthRaw(GX0 + i * GD, GZ0 + j * GD);
+    depthGrid[j * GW + i] = h;
+    cGrid[j * GW + i] = cOf(Math.max(h, 0.1));
+  }
+  function sampleGrid(G, x, z) {
+    let fx = (x - GX0) / GD, fz = (z - GZ0) / GD;
+    fx = clamp(fx, 0, GW - 1.001); fz = clamp(fz, 0, GH - 1.001);
+    const i = fx | 0, j = fz | 0, tx = fx - i, tz = fz - j;
+    const a = G[j * GW + i], b = G[j * GW + i + 1], c = G[(j + 1) * GW + i], d = G[(j + 1) * GW + i + 1];
+    return (a + (b - a) * tx) * (1 - tz) + (c + (d - c) * tx) * tz;
+  }
+  const depth = (x, z) => sampleGrid(depthGrid, x, z);
+  const celerity = (x, z) => sampleGrid(cGrid, x, z);
+
+  // ---------------------------------------------------------------- waves
+  // Each wave is a crest line z_c(x) on 1 m alongshore columns.
+  //  * Kinematics: eikonal front  dz_c/dt = c(x,z_c) * sqrt(1 + z_x^2)
+  //    solved with a Godunov upwind scheme.  This is Huygens' principle, so
+  //    refraction (Snell) emerges and caustics merge instead of blowing up.
+  //  * Energy: flux between neighbouring rays is conserved.  Rays slide along
+  //    the crest at c*n_x, so the flux density Q = E*cg*sqrt(1+z_x^2) obeys
+  //    dQ/dt + d(Q c n_x)/dx = -dissipation.  H = sqrt(Q/(cg*sqrt(1+z_x^2))).
+  //    This gives shoaling + refraction (focusing / spreading) in one equation.
+  //  * Breaking: depth-limited, H > gamma*h, gamma rises on steep slopes.
+  //    Iribarren number at the break picks plunging vs spilling.
+  //  * Broken bore decays toward 0.5*h over the reef, and dies in deep water.
+  const COLX0 = -240, NCOL = 581, CDX = 1;
+  let waveId = 0;
+  function gammaBreak(slope) { return clamp(0.78 + 1.2 * slope, 0.78, 1.0); }
+
+  class Wave {
+    constructor(H0, z0) {
+      this.id = ++waveId;
+      this.H0 = H0;
+      const n = NCOL;
+      this.colZ = new Float32Array(n); this.colQ = new Float32Array(n);
+      this.colH = new Float32Array(n); this.colHw = new Float32Array(n);
+      this.colAge = new Float32Array(n).fill(-1); this.colXi = new Float32Array(n);
+      this.colDiss = new Float32Array(n); this.colHb = new Float32Array(n);
+      this.colDx = new Float32Array(n); this.colDz = new Float32Array(n).fill(1);
+      this.colOk = new Uint8Array(n).fill(1);
+      this.colH_d = new Float32Array(n); this.colL = new Float32Array(n); this.colC = new Float32Array(n);
+      this.colR = new Float32Array(n);
+      this.zx = new Float32Array(n); this.znew = new Float32Array(n); this.flux = new Float32Array(n + 1);
+      this.breakT = new Float32Array(n).fill(-1);
+      const cg0 = cgOf(depth(0, z0));
+      for (let i = 0; i < n; i++) {
+        const x = COLX0 + i * CDX;
+        this.colZ[i] = z0;
+        // slight alongshore variation (short-crestedness)
+        const H = H0 * (1 + 0.05 * Math.sin(x * 0.021 + H0 * 7) + 0.03 * Math.sin(x * 0.057 + H0));
+        this.colQ[i] = H * H * cg0;
+        this.colH[i] = H;
+      }
+      this.dead = false; this.t = 0; this.minZ = z0;
+    }
+    step(dt) {
+      const n = NCOL, Z = this.colZ, Q = this.colQ, zx = this.zx, zn = this.znew;
+      this.t += dt;
+      // 1) eikonal front, Godunov upwind
+      for (let i = 0; i < n; i++) {
+        const x = COLX0 + i * CDX, z = Z[i];
+        const dm = i > 0 ? (z - Z[i - 1]) / CDX : 0;
+        const dp = i < n - 1 ? (Z[i + 1] - z) / CDX : 0;
+        const a = Math.min(dm, 0), b = Math.max(dp, 0);
+        const p2 = Math.max(a * a, b * b);
+        const c = celerity(x, z);
+        zn[i] = z + dt * c * Math.sqrt(1 + p2);
+        // central slope for the normal
+        zx[i] = 0.5 * (dm + dp) * (i > 0 && i < n - 1 ? 1 : 2);
+      }
+      // 2) energy flux advection along the crest (upwind)
+      const fl = this.flux; fl[0] = 0; fl[n] = 0;
+      for (let i = 0; i < n - 1; i++) {
+        const xm = COLX0 + (i + 0.5) * CDX, zm = 0.5 * (Z[i] + Z[i + 1]);
+        const s = (Z[i + 1] - Z[i]) / CDX;
+        const nx = -s / Math.sqrt(1 + s * s);
+        const v = celerity(xm, zm) * nx;
+        fl[i + 1] = v > 0 ? v * Q[i] : v * Q[i + 1];
+      }
+      for (let i = 0; i < n; i++) Q[i] = Math.max(0, Q[i] - dt / CDX * (fl[i + 1] - fl[i]));
+      // light diffusion (diffraction-like smoothing of energy)
+      const AG = this.colAge;
+      let prev = Q[0];
+      for (let i = 1; i < n - 1; i++) {
+        const q = Q[i];
+        if ((AG[i - 1] < 0) === (AG[i] < 0) && (AG[i + 1] < 0) === (AG[i] < 0)) Q[i] = q + 0.12 * (prev + Q[i + 1] - 2 * q);
+        prev = q;
+      }
+      for (let i = 0; i < n; i++) Z[i] = zn[i];
+      // 3) heights, breaking, bores
+      let minZ = 1e9, alive = 0;
+      for (let i = 0; i < n; i++) {
+        const x = COLX0 + i * CDX, z = Z[i];
+        const s = zx[i]; const ds = Math.sqrt(1 + s * s);
+        this.colDx[i] = -s / ds; this.colDz[i] = 1 / ds;
+        const h = depth(x, z);
+        if (h < 0.15 || Q[i] <= 0) { Q[i] = 0; this.colH[i] = 0; this.colHw[i] *= (1 - dt); this.colOk[i] = this.colHw[i] > 0.05 ? 1 : 0; continue; }
+        alive++; if (z < minZ) minZ = z;
+        const cg = cgOf(h);
+        let H = Math.sqrt(Q[i] / (cg * ds));
+        let diss = 0;
+        if (this.colAge[i] < 0) {
+          const hx = (depth(x + 1, z) - depth(x - 1, z)) * 0.5, hz = (depth(x, z + 1) - depth(x, z - 1)) * 0.5;
+          const slope = Math.max(0.005, -(hx * this.colDx[i] + hz * this.colDz[i]));
+          // breaking spreads along the crest: a neighbour already breaking trips this column early
+          const nb = (i > 0 && this.colAge[i - 1] >= 0) || (i < n - 1 && this.colAge[i + 1] >= 0);
+          if (H > gammaBreak(slope) * h * (nb ? 0.85 : 1)) {
+            this.colAge[i] = 0; this.colHb[i] = H; this.breakT[i] = this.t;
+            this.colXi[i] = slope / Math.sqrt(H / L0); // Iribarren number at breaking
+            this.colHw[i] = H;
+          }
+        } else {
+          this.colAge[i] += dt;
+          const target = 0.5 * h;
+          const H1 = H;
+          if (H > target) H -= (H - target) * Math.min(1, dt / 1.0);
+          if (h > 2.6 * H) H -= H * dt / 2.5; // bore loses its footing in deep water
+          diss = (H1 - H) / dt;
+          Q[i] = H * H * cg * ds;
+          const a = this.colAge[i], Hb = this.colHb[i];
+          const wwT = a < 1.2 ? Hb * (1 + 0.6 * sstep(0.2, 1.0, a)) : H * 1.6;
+          this.colHw[i] += (wwT - this.colHw[i]) * Math.min(1, dt / (a < 1.2 ? 0.3 : 2.4));
+          if (h > 2.6 * H) this.colHw[i] *= (1 - dt / 3);
+        }
+        this.colH[i] = H;
+        this.colDiss[i] += (diss - this.colDiss[i]) * Math.min(1, dt * 6);
+        this.colOk[i] = 1;
+      }
+      this.minZ = minZ;
+      if (alive < 3 || minZ > 230) this.dead = true;
+    }
+    resample() {
+      for (let c = 0; c < NCOL; c++) {
+        const h = Math.max(0.2, depth(COLX0 + c, this.colZ[c]));
+        const cc = cOf(h);
+        this.colH_d[c] = h; this.colC[c] = cc; this.colL[c] = cc * T_SWELL;
+        this.colR[c] = clamp(this.colH[c] / (0.88 * h), 0, 1);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- profile
+  // Shape of one crest along its propagation direction. d>0 = ahead (front face).
+  // Hermite-power family f(u)=(1-u)^n(1+n u): round crest, smooth trough,
+  // larger n = steeper, more concave upper face (pitching wave).
+  function profileParams(H, L, r, age, Hw) {
+    // r = H / (gamma*h): 1 at breaking.  Real shoaling waves stand up in the
+    // last ~1-2 s: crest peaks, back shortens, front becomes steep and concave.
+    const s = sstep(0.45, 1.0, r);
+    const wb = 0.24 * L * (1 - 0.35 * s);
+    let wf, n, nb;
+    if (age < 0) {
+      n = 2 + 3.2 * s * s;
+      nb = 2 + 1.2 * s;
+      wf = Math.max(1.05 * H, wb * (1 - 0.86 * s));
+    } else {
+      const k = sstep(0, 0.9, age); // transition from pitching face to bore
+      n = lerp(5.2, 3.0, k); nb = lerp(3.2, 2.2, k);
+      wf = Math.max(0.5, lerp(1.05 * H, 0.55 * H + 0.4, k));
+    }
+    return { wb, wf, n, nb };
+  }
+  function shape(d, H, wb, wf, n, nb) {
+    if (d <= 0) { const u = -d / wb; if (u >= 1) return 0; const m = nb || 2; return H * Math.pow(1 - u, m) * (1 + m * u); }
+    const u = d / wf; if (u >= 1) return 0; return H * Math.pow(1 - u, n) * (1 + n * u);
+  }
+
+  // ---------------------------------------------------------------- ocean
+  class Ocean {
+    constructor() {
+      this.waves = []; this.t = 0;
+      this.spawnZ = -660;
+      this.nextSpawn = 0;
+      this.queue = []; // upcoming wave heights (break height targets)
+      this.setCount = 0; this.inSet = false; this.H_SET = 2.3;
+      this.rng = mulberry(12345);
+      this.planSchedule();
+    }
+    planSchedule() {
+      // Groups: a set of 4-7 waves then a lull of 4-8 small ones.  Each entry is
+      // [offshore height, label]
+      const r = this.rng;
+      while (this.queue.length < 30) {
+        const N = 4 + Math.floor(r() * 4);
+        const big = this.H_SET * (0.85 + 0.3 * r());
+        const peak = Math.floor(N * (0.35 + 0.35 * r()));
+        for (let i = 0; i < N; i++) {
+          const env = 0.72 + 0.28 * Math.cos(Math.min(1, Math.abs(i - peak) / (N * 0.7)) * Math.PI * 0.5);
+          this.queue.push({ Hb: big * env * (0.93 + 0.14 * r()), set: true, idx: i + 1, N });
+        }
+        const M = 4 + Math.floor(r() * 5);
+        for (let i = 0; i < M; i++) this.queue.push({ Hb: this.H_SET * (0.22 + 0.25 * r()), set: false, idx: i + 1, N: M });
+      }
+    }
+    spawn() {
+      const q = this.queue.shift(); this.planSchedule();
+      const H0 = q.Hb / BREAK_GAIN; // offshore height
+      const w = new Wave(H0, this.spawnZ);
+      w.isSet = q.set; w.setIdx = q.idx; w.setN = q.N; w.Hb_target = q.Hb;
+      this.waves.push(w);
+      return w;
+    }
+    step(dt) {
+      this.t += dt;
+      this.nextSpawn -= dt;
+      if (this.nextSpawn <= 0) { this.spawn(); this.nextSpawn += T_SWELL * (0.94 + 0.12 * this.rng()); }
+      for (const w of this.waves) w.step(dt);
+      this.waves = this.waves.filter(w => !w.dead);
+    }
+    resampleAll() { for (const w of this.waves) w.resample(); }
+    prewarm(seconds) { const dt = 1 / 15; for (let t = 0; t < seconds; t += dt) this.step(dt); this.resampleAll(); }
+
+    // sea surface elevation at (x,z) with extra info
+    sample(x, z, out) {
+      let eta = 0, foam = 0, u = 0, w_ = 0, face = 0, ww = 0, lip = 0;
+      const fc = x - COLX0; const c0 = Math.floor(fc); const t = fc - c0;
+      let best = null, bestD = 1e9;
+      if (c0 < 0 || c0 >= NCOL - 1) { if (out) { out.eta = 0; out.ux = 0; out.uz = 0; out.wave = null; } return 0; }
+      let ux = 0, uz = 0;
+      for (const wv of this.waves) {
+        if (!wv.colOk[c0] || !wv.colOk[c0 + 1]) continue;
+        const zc = wv.colZ[c0] + (wv.colZ[c0 + 1] - wv.colZ[c0]) * t;
+        const dzc = (wv.colDz[c0] + wv.colDz[c0 + 1]) * 0.5;
+        const d = (z - zc) * Math.max(0.3, dzc);
+        const L = wv.colL[c0];
+        if (d < -0.3 * L || d > 0.3 * L) continue;
+        const H = wv.colH[c0] + (wv.colH[c0 + 1] - wv.colH[c0]) * t;
+        const age = t < 0.5 ? wv.colAge[c0] : wv.colAge[c0 + 1];
+        const r = wv.colR[c0];
+        const Hw = wv.colHw[c0] + (wv.colHw[c0 + 1] - wv.colHw[c0]) * t;
+        const p = profileParams(H, L, r, age, Hw);
+        const e = shape(d, H, p.wb, p.wf, p.n, p.nb);
+        eta += e;
+        const h = wv.colH_d[c0];
+        const uw = wv.colC[c0] * e / (h + Math.max(0, e));
+        ux += uw * wv.colDx[c0]; uz += uw * wv.colDz[c0];
+        if (Math.abs(d) < Math.abs(bestD)) { bestD = d; best = { wave: wv, d, H, age, wf: p.wf, wb: p.wb, Hw, r, c: wv.colC[c0], dx: wv.colDx[c0], dz: wv.colDz[c0], col: c0, h }; }
+      }
+      if (out) { out.eta = eta; out.ux = ux; out.uz = uz; out.wave = best; }
+      return eta;
+    }
+    eta(x, z) { return this.sample(x, z, null); }
+  }
+  // empirical gain from offshore H0 to height at breaking on this reef (calibrated by test)
+  let BREAK_GAIN = 1.45;
+  function setBreakGain(v) { BREAK_GAIN = v; }
+
+  function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+  // ---------------------------------------------------------------- surfer
+  // Board + rider as one planing body on the moving surface.
+  //  gravity along the local slope, orbital water velocity, planing drag,
+  //  fin/rail lateral grip (stiff -> clean carve, saturated -> skid),
+  //  carve yaw rate  w = v sin(rail)/R0, rider lean as a damped spring
+  //  (inertia = heavy feel), balance = actual lean vs lean the turn needs.
+  const SP = {
+    R0: 3.3,          // carve radius at 90 deg rail (m): rocker + outline of a shortboard
+    leanMax: 1.0,     // max rail angle (rad) ~57 deg
+    leanW: 6.5,       // rider lean natural frequency (rad/s): sets the "weight"
+    leanZ: 0.85,      // damping ratio
+    yawTau: 0.14,     // board yaw lag (s)
+    kLat: 10,         // fin lateral stiffness (1/s)
+    mu: 0.95,         // grip coefficient (x normal load)
+    cdQ: 0.009, cdL: 0.045, // planing drag (quadratic, linear)
+    proneQ: 0.30, proneL: 0.35, paddle: 1.55, // paddling
+    balTol: 0.38,     // lean error tolerated (rad)
+  };
+  class Surfer {
+    constructor() { this.reset(0, 0); }
+    reset(x, z) {
+      this.x = x; this.z = z; this.y = 0; this.vx = 0; this.vz = 0; this.vy = 0;
+      this.psi = 0; this.yawRate = 0; this.lean = 0; this.leanV = 0;
+      this.state = 'sit'; this.stateT = 0; this.bal = 0; this.gn = g; this.skid = 0;
+      this.weight = 0; this.steer = 0; this.paddling = false; this.caught = false;
+      this.alat = 0; this.speed = 0; this.slope = 0; this.info = { eta: 0, ux: 0, uz: 0, wave: null };
+      this.pumpT = 0; this.spray = 0; this.lastEta = 0; this.lastVy = 0; this.tube = 0; this.fallReason = '';
+      this.rideT = 0; this.maxSpeed = 0; this.turns = []; this.turnAcc = null; this.leanReq = 0; this.inFoam = 0;
+      this.dist = 0;
+    }
+    get fx() { return Math.sin(this.psi); } get fz() { return Math.cos(this.psi); }
+    // input: steer -1..1 (+ = rail to rider's right of travel), weight -1 back..+1 forward
+    step(dt, ocean, input) {
+      this.stateT += dt;
+      const inf = this.info;
+      ocean.sample(this.x, this.z, inf);
+      const e = 0.35;
+      const gx = (ocean.eta(this.x + e, this.z) - ocean.eta(this.x - e, this.z)) / (2 * e);
+      const gz = (ocean.eta(this.x, this.z + e) - ocean.eta(this.x, this.z - e)) / (2 * e);
+      this.gx = gx; this.gz = gz;
+      const s2 = gx * gx + gz * gz; this.slope = Math.sqrt(s2);
+      // surface height + vertical load
+      const y = inf.eta;
+      const vy = (y - this.lastEta) / dt; const ay = (vy - this.lastVy) / dt;
+      this.lastEta = y; this.lastVy = vy; this.y = y; this.vy = vy;
+      const gnRaw = (g + clamp(ay, -12, 25)) / Math.sqrt(1 + s2);
+      this.gn += (gnRaw - this.gn) * Math.min(1, dt * 8);
+      const gn = Math.max(2, this.gn);
+      // gravity along slope (horizontal projection)
+      const agx = -g * gx / (1 + s2), agz = -g * gz / (1 + s2);
+      let fx = this.fx, fz = this.fz; const rx = -fz, rz = fx; // right vector
+      const wrx = this.vx - inf.ux, wrz = this.vz - inf.uz; // velocity relative to water
+      let vf = wrx * fx + wrz * fz, vs = wrx * rx + wrz * rz;
+      const st = this.state;
+      let ax = agx, az = agz;
+      if (st === 'sit') {
+        // sitting: heavy drag to the water, drift with orbital motion
+        ax += -1.2 * wrx; az += -1.2 * wrz;
+        this.lean *= 0.9;
+        this.psi += (input.steer || 0) * 1.2 * dt;
+      } else if (st === 'paddle' || st === 'popup') {
+        const thrust = st === 'paddle' && this.paddling ? SP.paddle : 0;
+        const df = -(SP.proneQ * vf * Math.abs(vf) + SP.proneL * vf) + thrust;
+        const dlat = -3.0 * vs;
+        ax += df * fx + dlat * rx; az += df * fz + dlat * rz;
+        // steer while prone (dragging a hand / shifting)
+        this.psi -= (input.steer || 0) * 0.9 * dt;
+        this.lean += (-(input.steer || 0) * 0.15 - this.lean) * dt * 4;
+        if (st === 'popup' && this.stateT > 0.42) { this.state = 'ride'; this.stateT = 0; }
+      } else if (st === 'ride') {
+        // --- rider lean: damped spring toward commanded rail angle
+        const w = input.weight || 0;
+        const leanT = clamp(input.steer || 0, -1, 1) * SP.leanMax;
+        const k = SP.leanW * SP.leanW, c = 2 * SP.leanZ * SP.leanW;
+        const la = k * (leanT - this.lean) - c * this.leanV;
+        this.leanV += la * dt; this.lean += this.leanV * dt;
+        this.lean = clamp(this.lean, -1.25, 1.25);
+        // pumping: active unweight/weight cycles on a sloped face add energy
+        this.pumpT = this.pumpT * Math.exp(-dt * 2.5) + Math.abs(this.leanV) * dt;
+        const pump = clamp(this.pumpT, 0, 1.2) * Math.min(1, this.slope * 1.6) * 1.1;
+        // --- planing drag along the board
+        const trim = w > 0 ? 1 - 0.18 * w : 1 + 1.6 * -w; // weight forward = trim, back = stall
+        const dragF = -(SP.cdQ * trim * vf * Math.abs(vf) + SP.cdL * trim * vf) - (Math.abs(vf) < 2.2 ? 0.8 * vf : 0);
+        const railS = Math.sin(Math.abs(this.lean));
+        // --- lateral grip
+        const aGrip = SP.mu * gn * (0.45 + 0.75 * railS);
+        let aLat = -SP.kLat * vs;
+        this.skid = 0;
+        if (Math.abs(aLat) > aGrip) { this.skid = (Math.abs(aLat) - aGrip) / aGrip; aLat = Math.sign(aLat) * aGrip; }
+        // induced drag of a loaded rail + spray loss when skidding
+        const induced = -Math.abs(aLat) * 0.05 * Math.sign(vf) - this.skid * 0.6 * Math.sign(vf);
+        const aF = dragF + induced + pump * Math.sign(vf || 1);
+        ax += aF * fx + aLat * rx; az += aF * fz + aLat * rz;
+        // --- yaw: carve + back-foot pivot
+        const v = Math.abs(vf);
+        let wc = v * Math.sin(this.lean) / SP.R0;
+        const pivot = (w < 0 ? -w : 0) * Math.sign(this.lean) * Math.min(1, Math.abs(this.lean) * 2) * 2.2 / (1 + v / 5);
+        let wcmd = wc + pivot;
+        // grip-limited: the board cannot turn harder than the rail holds
+        const wmax = aGrip / Math.max(1, v) * 1.15;
+        if (Math.abs(wcmd) > wmax) { this.skid = Math.max(this.skid, (Math.abs(wcmd) - wmax) / wmax * 0.5); wcmd = Math.sign(wcmd) * wmax; }
+        this.yawRate += (wcmd - this.yawRate) * Math.min(1, dt / SP.yawTau);
+        // --- balance: lean vs lean the turn needs (centripetal / normal load)
+        this.alat = v * this.yawRate;
+        this.leanReq = Math.atan2(this.alat, gn);
+        const err = Math.abs(this.lean - this.leanReq) - SP.balTol;
+        this.bal = clamp(this.bal + (err > 0 ? err * 3.2 : -0.9) * dt, 0, 1.5);
+        if (this.skid > 1.6) this.bal += this.skid * dt * 1.5;
+        this.spray = Math.abs(aLat) * railS * v / 40 + this.skid * 0.5;
+        this.weight = w; this.steer = input.steer || 0;
+      }
+      // integrate
+      this.vx += ax * dt; this.vz += az * dt;
+      if (st === 'ride' || st === 'paddle' || st === 'popup') {
+        // rotate heading (positive yaw = toward the right vector)
+        if (st === 'ride') this.psi -= this.yawRate * dt;
+      }
+      this.x += this.vx * dt; this.z += this.vz * dt;
+      this.speed = Math.hypot(this.vx, this.vz);
+      if (st === 'ride') { this.rideT += dt; this.maxSpeed = Math.max(this.maxSpeed, this.speed); this.dist += this.speed * dt; }
+    }
+  }
+
+  root.SurfPhys = {
+    g, T_SWELL, L0, C_DEEP, cOf, cgOf, depth, depthRaw, celerity, REEF, reefEdgeZ, beachZ,
+    Wave, Ocean, Surfer, SP, profileParams, shape, COLX0, NCOL, setBreakGain, clamp, lerp, sstep, mulberry,
+    grid: { GX0, GZ0, GW, GH, GD, depthGrid },
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script><script>
+// ============================================================================
+//  RENDERER: low-res pixel WebGL view of the reef, island, waves, lip,
+//  whitewater, spray and foam.  Uses three.js r128.
+// ============================================================================
+(function (root) {
+  'use strict';
+  const S = root.SurfPhys;
+  const { clamp, lerp, sstep } = S;
+
+  // ---------------------------------------------------------------- water grid
+  const WX0 = -110, WX1 = 170, WDX = 1;
+  const NX = Math.round((WX1 - WX0) / WDX) + 1;
+  const zRows = [];
+  (function () {
+    let z = -720;
+    while (z < -300) { zRows.push(z); z += 8; }
+    while (z < -110) { zRows.push(z); z += 2.5; }
+    while (z < 80) { zRows.push(z); z += 0.7; }
+    while (z <= 190) { zRows.push(z); z += 2; }
+  })();
+  const NZ = zRows.length;
+  const NV = NX * NZ;
+
+  function zRowIndex(z) { // first row with zRows[j] >= z (binary search)
+    let lo = 0, hi = NZ - 1;
+    if (z <= zRows[0]) return 0; if (z > zRows[hi]) return NZ;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (zRows[m] < z) lo = m + 1; else hi = m; }
+    return lo;
+  }
+
+  const VERT_WATER = `
+    attribute float aFoam; attribute float aDepth; attribute float aThin; attribute float aWet;
+    varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+    void main(){
+      vFoam=aFoam; vDepth=aDepth; vThin=aThin; vWet=aWet;
+      vec4 wp = modelMatrix * vec4(position,1.0);
+      vWorld = wp.xyz; vEta = position.y; vNormal = normal;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }`;
+  const FRAG_COMMON = `
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+    float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+      return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+    float bayer4(vec2 p){ ivec2 q = ivec2(mod(p,4.0));
+      int i = q.x + q.y*4;
+      float m[16]; m[0]=0.;m[1]=8.;m[2]=2.;m[3]=10.;m[4]=12.;m[5]=4.;m[6]=14.;m[7]=6.;m[8]=3.;m[9]=11.;m[10]=1.;m[11]=9.;m[12]=15.;m[13]=7.;m[14]=13.;m[15]=5.;
+      for(int k=0;k<16;k++){ if(k==i) return m[k]/16.0; } return 0.0; }
+    vec3 posterize(vec3 c, float levels){ float d = bayer4(gl_FragCoord.xy) - 0.5; return floor(c*levels + d*0.9 + 0.5)/levels; }
+  `;
+  const FRAG_WATER = `
+    precision highp float;
+    uniform vec3 uSun; uniform vec3 uSky; uniform vec3 uHorizon; uniform float uTime; uniform vec3 uCam; uniform float uFogNear; uniform float uFogFar;
+    varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+    ${FRAG_COMMON}
+    void main(){
+      vec3 n = normalize(vNormal);
+      vec3 v = normalize(uCam - vWorld);
+      // water colour from the water column under the surface (wave crests look deeper)
+      float col = max(0.0, vDepth) + max(0.0, vEta) * 2.2;
+      vec3 shallow = vec3(0.30, 0.85, 0.80);
+      vec3 mid = vec3(0.07, 0.55, 0.66);
+      vec3 deep = vec3(0.03, 0.22, 0.42);
+      vec3 base = mix(shallow, mid, smoothstep(0.6, 4.5, col));
+      base = mix(base, deep, smoothstep(4.5, 18.0, col));
+      // reef texture visible in shallow water
+      float reef = vnoise(vWorld.xz*0.35) * 0.6 + vnoise(vWorld.xz*1.3)*0.4;
+      float shallowK = 1.0 - smoothstep(0.8, 5.0, col);
+      base = mix(base, base * vec3(0.55, 0.62, 0.55), smoothstep(0.55, 0.75, reef) * shallowK);
+      base = mix(base, base * vec3(1.12, 1.08, 0.95), smoothstep(0.25, 0.1, reef) * shallowK);
+      // caustic shimmer
+      float ca = vnoise(vWorld.xz*0.9 + vec2(uTime*0.6, uTime*0.4)) * vnoise(vWorld.xz*1.1 - vec2(uTime*0.5, -uTime*0.3));
+      base += vec3(0.10, 0.12, 0.10) * smoothstep(0.35, 0.6, ca) * shallowK;
+      // steep faces: darker, bluer (no shallow reef seen through them)
+      float steep = 1.0 - n.y;
+      base = mix(base, vec3(0.02, 0.24, 0.36), smoothstep(0.02, 0.28, steep) * 0.92);
+      // light through a thin, steep wave face (sun behind the wave)
+      float back = 0.45 + 0.55 * max(0.0, dot(-uSun, v));
+      base = mix(base, vec3(0.26, 0.82, 0.64), clamp(vThin * 1.6, 0.0, 1.0) * back);
+      // swell lines: faces tilted toward the viewer read darker, backs catch the sky
+      vec2 vh = normalize(v.xz + 0.0001);
+      float tilt = dot(n.xz, vh);
+      base *= 1.0 - clamp(tilt * 7.0, -0.3, 0.45);
+      // faint vertical streaks down the face
+      float streak = vnoise(vec2(dot(vWorld.xz, normalize(vec2(n.z, -n.x)+0.0001)) * 1.5, vEta * 0.6));
+      base *= 1.0 + (streak - 0.5) * 0.18 * smoothstep(0.1, 0.5, steep);
+      // diffuse + fresnel sky reflection + sun glint
+      float diff = 0.62 + 0.38 * max(0.0, dot(n, uSun));
+      float fres = pow(1.0 - max(0.0, dot(n, v)), 5.0);
+      vec3 c = base * diff;
+      c = mix(c, uSky, fres * 0.75 * (1.0 - smoothstep(0.05, 0.3, steep) * 0.7));
+      vec3 h = normalize(uSun + v);
+      // sun glitter: sparkles on ripples, not a mirror blob
+      float sp = pow(max(0.0, dot(n, h)), 60.0);
+      float glit = step(0.78, vnoise(vWorld.xz * 2.3 + vec2(uTime * 1.7, -uTime * 1.1)) * 0.6 + vnoise(vWorld.xz * 5.1 - uTime * 2.0) * 0.4);
+      c += vec3(1.0, 0.95, 0.8) * step(0.25, sp) * glit * 0.6 + vec3(0.9, 0.85, 0.7) * sp * 0.18;
+      // foam: lacy, dithered
+      float fn = vnoise(vWorld.xz * 0.9 + vec2(0.0, uTime*0.15)) * 0.6 + vnoise(vWorld.xz * 2.7) * 0.4;
+      float th = 0.3 + fn * 0.9; float f = smoothstep(th, th + 0.14, vFoam * 0.9) * 0.9;
+      vec3 foamC = mix(vec3(0.72, 0.84, 0.88), vec3(0.97, 0.99, 1.0), 0.5 + 0.5 * n.y * diff);
+      c = mix(c, foamC, f);
+      // wet sand band
+      c = mix(c, vec3(0.75,0.68,0.5), vWet);
+      // fog
+      float dist = length(uCam - vWorld);
+      c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
+      gl_FragColor = vec4(posterize(c, 14.0), 1.0);
+    }`;
+
+  // particles (whitewater + spray)
+  const VERT_PART = `
+    attribute float aSize; attribute float aAlpha; attribute float aShade;
+    varying float vAlpha; varying float vShade; uniform float uScale;
+    void main(){ vAlpha=aAlpha; vShade=aShade;
+      vec4 mv = modelViewMatrix * vec4(position,1.0);
+      gl_PointSize = clamp(aSize * uScale / -mv.z, 1.0, 40.0); if (-mv.z < 2.5) vAlpha *= max(0.0, (-mv.z - 1.0) / 1.5);
+      gl_Position = projectionMatrix * mv; }`;
+  const FRAG_PART = `
+    precision highp float; varying float vAlpha; varying float vShade; uniform vec3 uHorizon; uniform vec3 uSunCol;
+    ${FRAG_COMMON}
+    void main(){
+      vec2 p = gl_PointCoord - 0.5; float r = length(p);
+      if (r > 0.5) discard;
+      float a = vAlpha * (1.0 - smoothstep(0.25, 0.5, r));
+      if (a < bayer4(gl_FragCoord.xy) * 0.95 + 0.02) discard;
+      // lit from above-left: bright top, grey-blue underside
+      float lit = clamp(0.62 - p.y * 0.9 + p.x * 0.2, 0.0, 1.0);
+      vec3 c = mix(vec3(0.58, 0.70, 0.78), vec3(1.0, 1.0, 0.98), lit) * vShade;
+      gl_FragColor = vec4(posterize(c, 10.0), 1.0);
+    }`;
+
+  // sky dome
+  const VERT_SKY = `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }`;
+  const FRAG_SKY = `precision highp float; varying vec3 vDir; uniform vec3 uSun; uniform vec3 uHorizon; uniform vec3 uZenith;
+    ${FRAG_COMMON}
+    void main(){ float y = max(vDir.y, 0.0);
+      vec3 c = mix(uHorizon, uZenith, pow(y, 0.55));
+      float s = max(0.0, dot(normalize(vDir), uSun));
+      c += vec3(1.0,0.9,0.6) * (pow(s, 600.0) * 2.0 + pow(s, 12.0) * 0.18);
+      // pixel clouds
+      vec2 q = vDir.xz / max(0.08, vDir.y) * 1.2;
+      float cl = vnoise(q*0.9) * 0.6 + vnoise(q*2.3) * 0.4;
+      float ck = smoothstep(0.62, 0.72, cl) * smoothstep(0.02, 0.25, vDir.y) * (1.0 - smoothstep(0.5, 0.9, vDir.y));
+      c = mix(c, vec3(1.0, 1.0, 1.0), ck * 0.85);
+      if (vDir.y < 0.0) c = uHorizon;
+      gl_FragColor = vec4(posterize(c, 18.0), 1.0); }`;
+
+  // ---------------------------------------------------------------- Renderer
+  class Renderer {
+    constructor(canvas, ocean) {
+      this.canvas = canvas; this.ocean = ocean;
+      this.px = 3; // pixel size
+      const r = this.three = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+      r.setPixelRatio(1);
+      this.scene = new THREE.Scene();
+      this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.3, 4000);
+      this.sun = new THREE.Vector3(-0.45, 0.62, -0.62).normalize(); // afternoon sun out to sea: backlights the lip, face in shade
+      this.colors = { sky: new THREE.Color(0.55, 0.78, 0.95), horizon: new THREE.Color(0.78, 0.88, 0.93), zenith: new THREE.Color(0.22, 0.48, 0.86) };
+      this.time = 0;
+      this.buildSky();
+      this.buildWater();
+      this.buildIsland();
+      this.buildParticles();
+      this.buildLip();
+      const amb = new THREE.HemisphereLight(0xcfe8ff, 0x5a7a70, 0.75); this.scene.add(amb);
+      const dl = new THREE.DirectionalLight(0xfff2d8, 0.85); dl.position.copy(this.sun).multiplyScalar(100); this.scene.add(dl);
+      this.resize();
+    }
+    resize() {
+      const w = this.canvas.clientWidth || window.innerWidth, h = this.canvas.clientHeight || window.innerHeight;
+      const W = Math.max(160, Math.floor(w / this.px)), H = Math.max(90, Math.floor(h / this.px));
+      this.three.setSize(W, H, false);
+      this.camera.aspect = W / H; this.camera.updateProjectionMatrix();
+      this.partMat.uniforms.uScale.value = H / (2 * Math.tan(this.camera.fov * Math.PI / 360));
+      this.W = W; this.H = H;
+    }
+    buildSky() {
+      const geo = new THREE.SphereGeometry(3000, 32, 16);
+      this.skyMat = new THREE.ShaderMaterial({ vertexShader: VERT_SKY, fragmentShader: FRAG_SKY, side: THREE.BackSide, depthWrite: false,
+        uniforms: { uSun: { value: this.sun }, uHorizon: { value: this.colors.horizon }, uZenith: { value: this.colors.zenith } } });
+      const m = new THREE.Mesh(geo, this.skyMat); m.renderOrder = -10; m.frustumCulled = false; this.scene.add(m); this.skyMesh = m;
+      // far ocean disc (beyond the simulated grid)
+      const far = new THREE.Mesh(new THREE.RingGeometry(0, 3000, 48, 1), new THREE.MeshBasicMaterial({ color: 0x0e4a74 }));
+      far.rotation.x = -Math.PI / 2; far.position.y = -0.15; this.scene.add(far);
+      far.material.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', ''); };
+      this.farOcean = far;
+    }
+    buildWater() {
+      const pos = new Float32Array(NV * 3), nrm = new Float32Array(NV * 3);
+      this.wFoam = new Float32Array(NV); this.wDepth = new Float32Array(NV); this.wThin = new Float32Array(NV); this.wWet = new Float32Array(NV);
+      this.wEta = new Float32Array(NV);
+      for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+        const k = j * NX + i, x = WX0 + i * WDX, z = zRows[j];
+        pos[k * 3] = x; pos[k * 3 + 1] = 0; pos[k * 3 + 2] = z;
+        nrm[k * 3 + 1] = 1;
+        const d = S.depth(x, z);
+        this.wDepth[k] = d;
+        this.wWet[k] = d < 0.25 ? clamp((0.25 - d) * 3, 0, 1) : 0;
+      }
+      const idx = [];
+      for (let j = 0; j < NZ - 1; j++) for (let i = 0; i < NX - 1; i++) {
+        const a = j * NX + i, b = a + 1, c = a + NX, d = c + 1;
+        // skip quads fully on land
+        if (this.wDepth[a] < -0.6 && this.wDepth[b] < -0.6 && this.wDepth[c] < -0.6 && this.wDepth[d] < -0.6) continue;
+        idx.push(a, c, b, b, c, d);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+      g.setAttribute('aFoam', new THREE.BufferAttribute(this.wFoam, 1));
+      g.setAttribute('aDepth', new THREE.BufferAttribute(this.wDepth, 1));
+      g.setAttribute('aThin', new THREE.BufferAttribute(this.wThin, 1));
+      g.setAttribute('aWet', new THREE.BufferAttribute(this.wWet, 1));
+      g.setIndex(idx);
+      this.waterUniforms = {
+        uSun: { value: this.sun }, uSky: { value: this.colors.sky }, uHorizon: { value: this.colors.horizon },
+        uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uFogNear: { value: 250 }, uFogFar: { value: 900 },
+      };
+      const mat = new THREE.ShaderMaterial({ vertexShader: VERT_WATER, fragmentShader: FRAG_WATER, uniforms: this.waterUniforms });
+      const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; this.scene.add(mesh);
+      this.water = mesh; this.waterGeo = g;
+      g.attributes.position.setUsage(THREE.DynamicDrawUsage);
+      g.attributes.normal.setUsage(THREE.DynamicDrawUsage);
+      g.attributes.aFoam.setUsage(THREE.DynamicDrawUsage);
+      g.attributes.aThin.setUsage(THREE.DynamicDrawUsage);
+    }
+    buildIsland() {
+      // land heightfield
+      const X0 = -400, X1 = 420, Z0 = 60, Z1 = 520, D = 4;
+      const nx = (X1 - X0) / D + 1, nz = (Z1 - Z0) / D + 1;
+      const pos = [], col = [], idx = [];
+      const sand = new THREE.Color(0.93, 0.85, 0.62), grass = new THREE.Color(0.30, 0.62, 0.30), dark = new THREE.Color(0.16, 0.42, 0.24), rock = new THREE.Color(0.45, 0.42, 0.38);
+      const tmp = new THREE.Color();
+      this.landH = (x, z) => {
+        const dz = z - S.beachZ(x);
+        if (dz < 0) return -1;
+        let h = dz * 0.05;
+        const inland = sstep(25, 90, dz);
+        h += inland * (10 + 26 * Math.exp(-(((x + 40) / 150) ** 2)) * sstep(60, 220, dz) + 6 * Math.sin(x * 0.03) * Math.sin(z * 0.025 + 1) + 4 * Math.sin(x * 0.11 + z * 0.07));
+        return h;
+      };
+      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        const x = X0 + i * D, z = Z0 + j * D;
+        const h = this.landH(x, z);
+        pos.push(x, Math.max(h, -2), z);
+        const dz = z - S.beachZ(x);
+        if (dz < 18) tmp.copy(sand); else { tmp.copy(grass).lerp(dark, clamp((h - 8) / 25, 0, 1)); if (h > 30) tmp.lerp(rock, 0.4); }
+        tmp.offsetHSL(0, 0, (Math.sin(x * 1.7 + z * 2.3) * 0.5) * 0.03);
+        col.push(tmp.r, tmp.g, tmp.b);
+      }
+      for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i; idx.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1); }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setIndex(idx); g.computeVertexNormals();
+      const land = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+      this.scene.add(land);
+      // palms
+      const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 1, 5); trunkGeo.translate(0, 0.5, 0);
+      const leafGeo = new THREE.ConeGeometry(0.9, 3.6, 4, 1, true); leafGeo.rotateX(Math.PI / 2); leafGeo.translate(0, 0, 1.6); leafGeo.scale(1, 0.25, 1);
+      const trunkMat = new THREE.MeshLambertMaterial({ color: 0x8a6a45, flatShading: true });
+      const leafMat = new THREE.MeshLambertMaterial({ color: 0x2f8a3c, flatShading: true, side: THREE.DoubleSide });
+      const rng = S.mulberry(77);
+      const palms = new THREE.Group();
+      for (let n = 0; n < 140; n++) {
+        const x = -300 + rng() * 620;
+        const z = S.beachZ(x) + 14 + rng() * (n < 90 ? 30 : 140);
+        const h0 = this.landH(x, z); if (h0 < 0) continue;
+        const ht = 7 + rng() * 6;
+        const p = new THREE.Group(); p.position.set(x, h0, z);
+        const lean = (rng() - 0.3) * 0.35;
+        // curved trunk in 3 segments
+        let top = new THREE.Vector3(0, 0, 0); let ang = 0;
+        for (let s = 0; s < 3; s++) {
+          const seg = new THREE.Mesh(trunkGeo, trunkMat); seg.scale.set(1 - s * 0.15, ht / 3, 1 - s * 0.15);
+          ang += lean; seg.position.copy(top); seg.rotation.z = ang; p.add(seg);
+          top = top.clone().add(new THREE.Vector3(-Math.sin(ang) * ht / 3, Math.cos(ang) * ht / 3, 0));
+        }
+        for (let l = 0; l < 7; l++) {
+          const leaf = new THREE.Mesh(leafGeo, leafMat); leaf.position.copy(top);
+          leaf.rotation.set(0.35 + rng() * 0.3, (l / 7) * Math.PI * 2 + rng() * 0.4, 0, 'YXZ');
+          p.add(leaf);
+        }
+        p.rotation.y = rng() * Math.PI * 2;
+        palms.add(p);
+      }
+      this.scene.add(palms);
+      // a few rocks on the reef edge at the channel
+      const rockMat = new THREE.MeshLambertMaterial({ color: 0x6b6258, flatShading: true });
+      for (let n = 0; n < 12; n++) {
+        const x = -130 + rng() * 40, z = S.beachZ(x) - 4 + rng() * 6;
+        const rk = new THREE.Mesh(new THREE.DodecahedronGeometry(1 + rng() * 2.5, 0), rockMat); rk.position.set(x, 0, z); this.scene.add(rk);
+      }
+    }
+    buildParticles() {
+      const N = this.PMAX = 14000;
+      this.pPos = new Float32Array(N * 3); this.pVel = new Float32Array(N * 3);
+      this.pSize = new Float32Array(N); this.pAlpha = new Float32Array(N); this.pShade = new Float32Array(N);
+      this.pLife = new Float32Array(N); this.pAge = new Float32Array(N); this.pGrow = new Float32Array(N); this.pKind = new Uint8Array(N);
+      this.pDrag = new Float32Array(N);
+      this.pCount = 0;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(this.pPos, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aSize', new THREE.BufferAttribute(this.pSize, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aAlpha', new THREE.BufferAttribute(this.pAlpha, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aShade', new THREE.BufferAttribute(this.pShade, 1).setUsage(THREE.DynamicDrawUsage));
+      this.partMat = new THREE.ShaderMaterial({ vertexShader: VERT_PART, fragmentShader: FRAG_PART, uniforms: { uScale: { value: 300 }, uHorizon: { value: this.colors.horizon }, uSunCol: { value: new THREE.Color(1, 1, 1) } } });
+      const pts = new THREE.Points(g, this.partMat); pts.frustumCulled = false; this.scene.add(pts);
+      this.partGeo = g; this.points = pts;
+    }
+    spawn(x, y, z, vx, vy, vz, size, life, grow, kind, shade, drag) {
+      let i;
+      if (this.pCount < this.PMAX) i = this.pCount++;
+      else { i = (Math.random() * this.PMAX) | 0; }
+      this.pPos[i * 3] = x; this.pPos[i * 3 + 1] = y; this.pPos[i * 3 + 2] = z;
+      this.pVel[i * 3] = vx; this.pVel[i * 3 + 1] = vy; this.pVel[i * 3 + 2] = vz;
+      this.pSize[i] = size; this.pLife[i] = life; this.pAge[i] = 0; this.pGrow[i] = grow; this.pKind[i] = kind; this.pShade[i] = shade || 1;
+      this.pDrag[i] = drag === undefined ? 1.2 : drag; this.pAlpha[i] = 1;
+    }
+    buildLip() {
+      // throwing lip curtain: NX columns x LS segments, two-sided water material
+      const LS = this.LS = 9;
+      const n = NX * LS;
+      this.lipPos = new Float32Array(n * 3); this.lipAlpha = new Float32Array(n);
+      this.lipNrm = new Float32Array(n * 3);
+      const idx = [];
+      for (let i = 0; i < NX - 1; i++) for (let s = 0; s < LS - 1; s++) {
+        const a = i * LS + s, b = a + 1, c = a + LS, d = c + 1; idx.push(a, c, b, b, c, d);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(this.lipPos, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('normal', new THREE.BufferAttribute(this.lipNrm, 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aA', new THREE.BufferAttribute(this.lipAlpha, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setIndex(idx);
+      const mat = new THREE.ShaderMaterial({
+        side: THREE.DoubleSide, uniforms: this.waterUniforms,
+        vertexShader: `attribute float aA; varying float vA; varying vec3 vW; varying vec3 vN; void main(){ vA=aA; vec4 wp=modelMatrix*vec4(position,1.0); vW=wp.xyz; vN=normal; gl_Position=projectionMatrix*viewMatrix*wp; }`,
+        fragmentShader: `precision highp float; uniform vec3 uSun; uniform vec3 uCam; uniform vec3 uSky; uniform float uTime; uniform vec3 uHorizon; uniform float uFogNear; uniform float uFogFar;
+          varying float vA; varying vec3 vW; varying vec3 vN; ${FRAG_COMMON}
+          void main(){ if (vA < 0.02) discard; if (vA < 0.999 && vA < bayer4(gl_FragCoord.xy)) discard;
+            vec3 n = normalize(vN); vec3 v = normalize(uCam - vW); if (dot(n,v) < 0.0) n = -n;
+            float back = 0.5 + 0.5*max(0.0, dot(-uSun, v));
+            vec3 c = mix(vec3(0.05,0.36,0.46), vec3(0.30,0.85,0.66), 0.75*back);
+            c *= 0.65 + 0.35*max(0.0, dot(n, uSun));
+            float fres = pow(1.0 - abs(dot(n, v)), 3.0); c = mix(c, uSky, fres*0.35);
+            float st = vnoise(vW.xz*vec2(2.0,0.5) + vec2(0.0, uTime*2.0)); c = mix(c, vec3(0.85,0.95,0.97), smoothstep(0.8, 0.97, st)*0.35);
+            float dist = length(uCam - vW); c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
+            gl_FragColor = vec4(posterize(c, 14.0), 1.0); }`,
+      });
+      const m = new THREE.Mesh(g, mat); m.frustumCulled = false; this.scene.add(m);
+      this.lipGeo = g;
+    }
+
+    // ------------------------------------------------------------ per frame
+    updateWater(dt) {
+      const oc = this.ocean;
+      const pos = this.waterGeo.attributes.position.array, nrm = this.waterGeo.attributes.normal.array;
+      const eta = this.wEta, thin = this.wThin, foam = this.wFoam;
+      eta.fill(0); thin.fill(0);
+      const fdec = Math.exp(-dt / 4.5);
+      for (let k = 0; k < NV; k++) foam[k] *= fdec;
+      for (const w of oc.waves) {
+        if (w.minZ > 200) continue;
+        for (let i = 0; i < NX; i++) {
+          const x = WX0 + i * WDX; const c = Math.round(x - S.COLX0);
+          if (c < 0 || c >= S.NCOL || !w.colOk[c]) continue;
+          const H = w.colH[c]; const Hw = w.colHw[c];
+          if (H < 0.02 && Hw < 0.05) continue;
+          const zc = w.colZ[c], L = w.colL[c], age = w.colAge[c], r = w.colR[c];
+          const p = S.profileParams(H, L, r, age, Hw);
+          const nz = Math.max(0.3, w.colDz[c]);
+          const zA = zc - p.wb / nz, zB = zc + p.wf / nz;
+          let j = zRowIndex(zA);
+          const broken = age >= 0;
+          const diss = w.colDiss[c];
+          for (; j < NZ && zRows[j] <= zB; j++) {
+            const d = (zRows[j] - zc) * nz;
+            const e = S.shape(d, H, p.wb, p.wf, p.n, p.nb);
+            const k = j * NX + i;
+            eta[k] += e;
+            if (!broken) {
+              // thin, lit water near the top of a steep face
+              if (d > -0.8 && d < p.wf * 0.55) thin[k] = Math.max(thin[k], r * r * (1 - Math.abs(d + 0.1) / (p.wf * 0.6)) * clamp(H / 1.2, 0, 1));
+            } else {
+              // foam: bore front and trail
+              const front = d > -1.5 && d < p.wf + 0.3 ? 1 : 0;
+              const trail = d < 0 ? Math.exp(d / (6 + age * 2)) : 0;
+              const add = (front * clamp(Hw * 0.6 + diss * 0.4, 0, 1.5) + trail * clamp(Hw, 0, 2) * 0.08) * dt * 1.6;
+              foam[k] = Math.min(1.1, foam[k] + add);
+            }
+          }
+        }
+      }
+      // lagoon chop + tiny ripples so flat water isn't dead
+      const t = this.time;
+      for (let j = 0; j < NZ; j++) {
+        const z = zRows[j];
+        for (let i = 0; i < NX; i++) {
+          const k = j * NX + i, x = WX0 + i * WDX;
+          let e = eta[k];
+          const d = this.wDepth[k];
+          if (d < 0.05) e = Math.max(e, 0) * clamp(d * 10 + 0.5, 0, 1);
+          e += 0.035 * Math.sin(x * 0.7 + t * 2.1 + z * 0.3) + 0.03 * Math.sin(z * 0.9 - t * 1.7 + x * 0.2);
+          pos[k * 3 + 1] = e - (d < 0 ? 0.3 : 0);
+        }
+      }
+      // normals by finite differences
+      for (let j = 0; j < NZ; j++) {
+        const j0 = j > 0 ? j - 1 : j, j1 = j < NZ - 1 ? j + 1 : j;
+        const dzr = zRows[j1] - zRows[j0];
+        for (let i = 0; i < NX; i++) {
+          const i0 = i > 0 ? i - 1 : i, i1 = i < NX - 1 ? i + 1 : i;
+          const k = j * NX + i;
+          const hx = (pos[(j * NX + i1) * 3 + 1] - pos[(j * NX + i0) * 3 + 1]) / ((i1 - i0) * WDX);
+          const hz = (pos[(j1 * NX + i) * 3 + 1] - pos[(j0 * NX + i) * 3 + 1]) / dzr;
+          const l = 1 / Math.sqrt(hx * hx + 1 + hz * hz);
+          nrm[k * 3] = -hx * l; nrm[k * 3 + 1] = l; nrm[k * 3 + 2] = -hz * l;
+        }
+      }
+      const at = this.waterGeo.attributes;
+      at.position.needsUpdate = true; at.normal.needsUpdate = true; at.aFoam.needsUpdate = true; at.aThin.needsUpdate = true;
+    }
+
+    updateLipAndWhitewater(dt, camPos) {
+      const oc = this.ocean, LS = this.LS;
+      const lp = this.lipPos, la = this.lipAlpha, ln = this.lipNrm;
+      la.fill(0);
+      const rnd = Math.random;
+      for (const w of oc.waves) {
+        if (w.minZ > 200) continue;
+        for (let i = 0; i < NX; i++) {
+          const x = WX0 + i * WDX; const c = Math.round(x - S.COLX0);
+          if (c < 0 || c >= S.NCOL || !w.colOk[c]) continue;
+          const age = w.colAge[c];
+          const H = w.colH[c], Hw = w.colHw[c];
+          const nx = w.colDx[c], nz = w.colDz[c];
+          const zc = w.colZ[c];
+          const cc = w.colC[c];
+          const dist2 = (x - camPos.x) ** 2 + (zc - camPos.z) ** 2;
+          const lod = dist2 > 260 * 260 ? 0.15 : dist2 > 140 * 140 ? 0.4 : 1;
+          if (age < 0) {
+            // feathering spray off a crest about to pitch (offshore wind blows it back)
+            const r = w.colR[c];
+            if (r > 0.88 && H > 0.8 && rnd() < (r - 0.88) * 6 * dt * 30 * lod) {
+              this.spawn(x + rnd() - 0.5, H * (0.95 + rnd() * 0.1), zc, -nx * 2, 1.5 + rnd() * 2, -nz * (3 + rnd() * 3), 0.35 + rnd() * 0.3, 0.6 + rnd() * 0.5, 0.6, 2, 1.0, 0.4);
+            }
+            continue;
+          }
+          const xi = w.colXi[c], Hb = w.colHb[c];
+          const plunge = clamp((xi - 0.3) / 0.8, 0.15, 1); // Iribarren -> plunging intensity
+          // ---- lip curtain
+          const tImp = Math.sqrt(2 * 0.9 * Hb / 9.81) * (0.9 + 0.3 * plunge); // time for the lip to fall
+          if (age < tImp + 0.35 && Hb > 0.5) {
+            const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw);
+            const vj = cc * (0.18 + 0.32 * plunge); // jet speed relative to the crest
+            const ta = Math.min(age, tImp);
+            const tipD = vj * ta * 1.0 + 0.15;
+            const top = Math.max(H, Hb * 0.95);
+            const tipY = top - 0.5 * 9.81 * ta * ta * 0.85;
+            const fade = age < tImp ? 1 : 1 - (age - tImp) / 0.35;
+            const growIn = clamp(age / 0.08, 0, 1);
+            for (let s = 0; s < LS; s++) {
+              const u = s / (LS - 1);
+              // curtain path: rises slightly over the crest then arcs down to the tip
+              const dd = -0.25 + (tipD + 0.25) * u;
+              const yy = top + 0.18 * Hb * Math.sin(u * Math.PI) * (1 - u) + (tipY - top) * u * u;
+              const k = i * LS + s;
+              lp[k * 3] = x + nx * dd; lp[k * 3 + 1] = Math.max(yy, -0.2); lp[k * 3 + 2] = zc + nz * dd;
+              la[k] = fade * growIn;
+              // normal ~ perpendicular to the curtain in the d-y plane
+              const ty = (tipY - top) * 2 * u + 0.18 * Hb * Math.PI * Math.cos(u * Math.PI) * (1 - u), td = tipD + 0.25;
+              const l = Math.hypot(ty, td) || 1;
+              ln[k * 3] = nx * (-ty / l); ln[k * 3 + 1] = td / l; ln[k * 3 + 2] = nz * (-ty / l);
+            }
+            // impact: the lip hits the flats -> explosion of whitewater (large)
+            if (age > tImp * 0.8 && age < tImp + 0.45) {
+              const n = (5 + 8 * plunge) * Hb * dt * 30 * lod;
+              for (let q = 0; q < n; q++) {
+                const dd = tipD + (rnd() - 0.4) * 1.6;
+                const up = Math.sqrt(2 * 9.81 * Hb * (0.7 + 1.3 * plunge)) * (0.35 + rnd() * 0.8);
+                const fw = (rnd() - 0.3) * 2.5;
+                this.spawn(x + rnd() - 0.5, 0.2 + rnd() * 0.6, zc + nz * dd, nx * (cc * 0.75 + fw) + (rnd() - 0.5) * 1.2, up, nz * (cc * 0.75 + fw) + (rnd() - 0.5) * 1.2,
+                  0.5 + rnd() * 0.7 * Hb, 1.0 + rnd() * 1.4, 0.9 + rnd() * 0.8, 0, 0.9 + rnd() * 0.1, 1.5);
+              }
+              // fine mist blown back by the wind
+              if (rnd() < 0.5 * lod) this.spawn(x, Hb * (0.6 + rnd() * 0.6), zc + nz * tipD, -nx * 1.5, 1.5 + rnd(), -nz * 1.5 + 0.3, 1.5 + rnd() * 1.5, 1.6 + rnd(), 1.5, 2, 1.0, 0.6);
+            }
+          }
+          // ---- rolling whitewater pile at the bore front
+          if (Hw > 0.15) {
+            const n = Hw * (2.6 + w.colDiss[c] * 1.5) * dt * 30 * lod * (age < 2.5 ? 1.0 : 0.6);
+            for (let q = 0; q < n; q++) {
+              const dd = (rnd() - 0.6) * (1.0 + Hw * 0.7);
+              const hgt = Math.pow(rnd(), 0.8) * Hw * 1.15;
+              this.spawn(x + rnd() - 0.5, hgt, zc + nz * dd,
+                nx * cc * (0.75 + rnd() * 0.3), 0.3 + rnd() * 1.8 * Math.sqrt(Hw), nz * cc * (0.75 + rnd() * 0.3),
+                0.5 + rnd() * 0.8 * Math.min(2.2, Hw), 0.7 + rnd() * 1.1, 0.7, 1, 0.84 + rnd() * 0.16, 1.6);
+            }
+          }
+        }
+      }
+      // inactive lip columns: collapse onto an active neighbour (no stretched triangles)
+      for (let i = 0; i < NX; i++) {
+        if (la[i * LS] > 0) continue;
+        const src = (i > 0 && la[(i - 1) * LS] > 0) ? i - 1 : (i < NX - 1 && la[(i + 1) * LS] > 0) ? i + 1 : -1;
+        for (let s = 0; s < LS; s++) {
+          const k = i * LS + s;
+          if (src >= 0) { const q = src * LS + s; lp[k * 3] = lp[q * 3]; lp[k * 3 + 1] = lp[q * 3 + 1]; lp[k * 3 + 2] = lp[q * 3 + 2]; }
+          else { lp[k * 3 + 1] = -50; }
+        }
+      }
+      // integrate particles
+      const P = this.pPos, V = this.pVel;
+      let n = this.pCount;
+      for (let i = 0; i < n; i++) {
+        this.pAge[i] += dt;
+        const a = this.pAge[i], L = this.pLife[i];
+        if (a >= L) { // swap-remove
+          n--; this._copyP(n, i); i--; continue;
+        }
+        const kind = this.pKind[i];
+        const drag = this.pDrag[i];
+        const gy = kind === 2 ? -4 : -9.81 * 0.75;
+        V[i * 3] *= 1 - drag * dt * 0.5; V[i * 3 + 2] *= 1 - drag * dt * 0.5;
+        V[i * 3 + 1] = V[i * 3 + 1] * (1 - drag * dt * 0.3) + gy * dt;
+        P[i * 3] += V[i * 3] * dt; P[i * 3 + 1] += V[i * 3 + 1] * dt; P[i * 3 + 2] += V[i * 3 + 2] * dt;
+        // settle on the water: foam can't sink
+        if (P[i * 3 + 1] < 0.05) { P[i * 3 + 1] = 0.05; if (V[i * 3 + 1] < 0) V[i * 3 + 1] *= -0.1; }
+        const t = a / L;
+        this.pAlpha[i] = t < 0.1 ? t * 10 : t > 0.6 ? (1 - t) / 0.4 : 1;
+      }
+      this.pCount = n;
+      // sizes grow with age (billowing)
+      const g = this.partGeo;
+      g.setDrawRange(0, n);
+      g.attributes.position.needsUpdate = true; g.attributes.aAlpha.needsUpdate = true;
+      g.attributes.aSize.needsUpdate = true; g.attributes.aShade.needsUpdate = true;
+      this.lipGeo.attributes.position.needsUpdate = true; this.lipGeo.attributes.aA.needsUpdate = true; this.lipGeo.attributes.normal.needsUpdate = true;
+    }
+    _copyP(src, dst) {
+      if (src === dst) return;
+      for (let k = 0; k < 3; k++) { this.pPos[dst * 3 + k] = this.pPos[src * 3 + k]; this.pVel[dst * 3 + k] = this.pVel[src * 3 + k]; }
+      this.pSize[dst] = this.pSize[src]; this.pAlpha[dst] = this.pAlpha[src]; this.pShade[dst] = this.pShade[src];
+      this.pLife[dst] = this.pLife[src]; this.pAge[dst] = this.pAge[src]; this.pGrow[dst] = this.pGrow[src];
+      this.pKind[dst] = this.pKind[src]; this.pDrag[dst] = this.pDrag[src];
+    }
+    growParticles(dt) {
+      for (let i = 0; i < this.pCount; i++) this.pSize[i] += this.pGrow[i] * dt;
+    }
+    render(dt, camPos) {
+      this.time += dt;
+      this.waterUniforms.uTime.value = this.time;
+      this.waterUniforms.uCam.value.copy(this.camera.position);
+      this.skyMesh.position.copy(this.camera.position);
+      this.updateWater(dt);
+      this.updateLipAndWhitewater(dt, this.camera.position);
+      this.growParticles(dt);
+      this.three.render(this.scene, this.camera);
+    }
+  }
+
+  root.SurfRender = { Renderer, WX0, WX1, zRows };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script><script>
+// ============================================================================
+//  GAME: surfer avatar, pose, camera, input, wave choice, paddle-in, pop-up,
+//  ride rules (tube, whitewater, pitch, balance, pearl), turns, HUD, minimap.
+// ============================================================================
+(function () {
+  'use strict';
+  const S = window.SurfPhys, R = window.SurfRender;
+  const { clamp, lerp, sstep } = S;
+  const V3 = THREE.Vector3;
+  const $ = (id) => document.getElementById(id);
+
+  const ocean = new S.Ocean();
+  ocean.prewarm(95);
+  const rend = new R.Renderer($('view'), ocean);
+  const scene = rend.scene, camera = rend.camera;
+
+  // ---------------------------------------------------------------- break-line prediction
+  // Dry-run two reference swells so we know where each column breaks (by size).
+  const XT0 = -10, XT1 = 60;
+  const breakTable = [];
+  for (const H0 of [0.7, 1.9]) {
+    const w = new S.Wave(H0, ocean.spawnZ); const zb = new Float32Array(XT1 - XT0 + 1).fill(NaN);
+    for (let t = 0; t < 110; t += 1 / 20) {
+      w.step(1 / 20);
+      for (let x = XT0; x <= XT1; x++) { const c = x - S.COLX0; if (isNaN(zb[x - XT0]) && w.colAge[c] >= 0) zb[x - XT0] = w.colZ[c]; }
+    }
+    breakTable.push({ H0, zb });
+  }
+  function breakZ(x, H0) {
+    const i = clamp(Math.round(x) - XT0, 0, XT1 - XT0);
+    const t = clamp((H0 - 0.7) / 1.2, 0, 1);
+    const a = breakTable[0].zb[i], b = breakTable[1].zb[i];
+    return lerp(isNaN(a) ? b : a, isNaN(b) ? a : b, t);
+  }
+  // travel time along a column (for ETAs)
+  const ETA_X = 20, ETA_Z0 = -700; const etaTab = [];
+  { let t = 0; for (let z = ETA_Z0; z < 120; z += 1) { etaTab.push(t); t += 1 / S.celerity(ETA_X, z); } }
+  const etaAt = (z) => etaTab[clamp(Math.round(z - ETA_Z0), 0, etaTab.length - 1)];
+
+  // ---------------------------------------------------------------- avatar meshes
+  function boardGeometry() {
+    // 6'2" shortboard: pointed nose, squash tail, thin rails, rocker
+    const L = 1.88, Wd = 0.50, pts = [];
+    const N = 24;
+    const outline = (u) => { // u 0 tail .. 1 nose, half-width
+      const w = Math.sin(Math.PI * Math.pow(u, 0.85)) * 0.5 * Wd * (u > 0.55 ? 1 - Math.pow((u - 0.55) / 0.45, 2.2) * 0.75 : 1);
+      return Math.max(u < 0.04 ? 0.15 : 0.01, w + (u < 0.06 ? 0.13 * (1 - u / 0.06) : 0));
+    };
+    const rocker = (u) => 0.10 * Math.pow(Math.max(0, u - 0.6) / 0.4, 2) + 0.04 * Math.pow(Math.max(0, 0.25 - u) / 0.25, 2);
+    const pos = [], idx = [];
+    for (let i = 0; i <= N; i++) {
+      const u = i / N, z = (u - 0.5) * L, w = outline(u), y = rocker(u), th = 0.055 * Math.sin(Math.PI * clamp(u * 1.05, 0.05, 0.98));
+      pos.push(-w, y + th * 0.5, z, w, y + th * 0.5, z, -w, y - th * 0.5, z, w, y - th * 0.5, z);
+    }
+    for (let i = 0; i < N; i++) {
+      const a = i * 4, b = (i + 1) * 4;
+      idx.push(a, b, a + 1, a + 1, b, b + 1); // deck
+      idx.push(a + 2, a + 3, b + 2, a + 3, b + 3, b + 2); // bottom
+      idx.push(a, a + 2, b, b, a + 2, b + 2); // left rail
+      idx.push(a + 1, b + 1, a + 3, a + 3, b + 1, b + 3); // right rail
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    return g;
+  }
+  const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
+  const MAT = { skin: lam(0xc8875a), shorts: lam(0xe8602c), vest: lam(0x1b8fc4), hair: lam(0x2a1a10), board: lam(0xf5f1e6), stripe: lam(0xe8602c), dark: lam(0x1a2a33) };
+  const avatar = new THREE.Group(); scene.add(avatar);
+  const boardMesh = new THREE.Mesh(boardGeometry(), MAT.board); avatar.add(boardMesh);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.062, 1.5), MAT.stripe); stripe.position.set(0, 0.04, 0.05); boardMesh.add(stripe);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.11, 0.1), MAT.dark); fin.position.set(0, -0.07, -0.82); boardMesh.add(fin);
+  const body = new THREE.Group(); scene.add(body);
+  const unitBox = new THREE.BoxGeometry(1, 1, 1); unitBox.translate(0, 0.5, 0);
+  const limb = (mat) => { const m = new THREE.Mesh(unitBox, mat); body.add(m); return m; };
+  const L_ = {
+    shinF: limb(MAT.skin), shinB: limb(MAT.skin), thighF: limb(MAT.shorts), thighB: limb(MAT.shorts), pelvis: limb(MAT.shorts),
+    torso: limb(MAT.vest), uarmF: limb(MAT.vest), uarmB: limb(MAT.vest), farmF: limb(MAT.skin), farmB: limb(MAT.skin),
+    neck: limb(MAT.skin), footF: limb(MAT.skin), footB: limb(MAT.skin),
+  };
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.24, 0.22), MAT.skin); body.add(head);
+  const hair = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.24), MAT.hair); hair.position.set(0, 0.1, -0.01); head.add(hair);
+  const _a = new V3(), _b = new V3(), _up = new V3(0, 1, 0), _q = new THREE.Quaternion();
+  function placeLimb(m, A, B, w, d) {
+    _a.subVectors(B, A); const len = _a.length() || 1e-3;
+    m.position.copy(A); _q.setFromUnitVectors(_up, _a.multiplyScalar(1 / len)); m.quaternion.copy(_q);
+    m.scale.set(w, len, d);
+  }
+  // two-bone IK: returns joint position between root A and end B, bending toward hint
+  function ik(A, B, l1, l2, hint, out) {
+    const d = _b.subVectors(B, A); let dist = d.length();
+    dist = clamp(dist, 0.05, l1 + l2 - 1e-3);
+    const a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist);
+    const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+    const dn = d.clone().normalize();
+    const side = hint.clone().sub(dn.clone().multiplyScalar(hint.dot(dn))).normalize();
+    return out.copy(A).addScaledVector(dn, a).addScaledVector(side, h);
+  }
+
+  // marker over the chosen wave
+  const marker = new THREE.Mesh(new THREE.ConeGeometry(0.9, 2.2, 4), new THREE.MeshBasicMaterial({ color: 0xffd23a }));
+  marker.rotation.x = Math.PI; scene.add(marker); marker.visible = false;
+  // ---------------------------------------------------------------- state
+  const surfer = new S.Surfer();
+  const G = {
+    mode: 'title', cam: 'follow', stance: -1, // -1 goofy (frontside on this left), +1 regular
+    assist: true, sel: 0, takeX: 20, wave: null, msg: '', msgT: 0, timeScale: 1, paused: false,
+    summary: null, wipe: null, ride: null, popups: [], best: null, rides: 0,
+  };
+  const keys = {};
+  const LINEUP = { x: 18, z: -82 };
+  function toLineup() {
+    surfer.reset(LINEUP.x, LINEUP.z); surfer.psi = Math.PI; // facing out to sea
+    G.mode = 'lineup'; G.wave = null; G.ride = null; G.wipe = null; avatar.visible = true; body.visible = true;
+  }
+  toLineup(); G.mode = 'title';
+
+  function incomingWaves() {
+    const c = G.takeX - S.COLX0;
+    return ocean.waves.filter(w => w.colAge[c] < 0 && w.colZ[c] < breakZ(G.takeX, w.H0) - 30 && w.colZ[c] > -690)
+      .sort((a, b) => b.colZ[c] - a.colZ[c]);
+  }
+  function waveLabel(w) {
+    const Hb = w.H0 * 1.45; const ft = Hb * 3.28;
+    return { Hb, ft, set: w.isSet ? `Set wave ${w.setIdx}/${w.setN}` : 'Lull wave', eta: Math.max(0, etaAt(breakZ(G.takeX, w.H0)) - etaAt(w.colZ[G.takeX - S.COLX0])) };
+  }
+  function goWave(w) {
+    G.wave = w;
+    const zb = breakZ(G.takeX, w.H0);
+    const lead = 11 + 3.5 * w.H0;
+    surfer.reset(G.takeX, zb - lead); G.spot = { x: G.takeX, z: zb - lead };
+    surfer.psi = 0.35; // facing the beach, angled toward the peel
+    surfer.state = 'sit';
+    G.mode = 'waiting'; G.ride = { t: 0, turns: [], tube: 0, maxSpeed: 0, maxG: 0, dist: 0, turnAcc: 0, turnStart: null, wave: w, label: waveLabel(w) };
+    flash(`${G.ride.label.set} · ${G.ride.label.ft.toFixed(0)} ft — get ready`, 2.2);
+  }
+  function flash(t, dur) { G.msg = t; G.msgT = dur || 2; }
+
+  function endRide(result, good) {
+    if (!G.ride) return;
+    const r = G.ride; r.result = result; r.good = good;
+    const turnsScore = r.turns.reduce((s, t) => s + t.score, 0);
+    r.score = Math.round(turnsScore + r.t * 8 + r.tube * 60 + (good ? 150 : 0));
+    G.summary = r; G.mode = 'summary'; G.summaryT = 0; G.rides++;
+    if (!G.best || r.score > G.best.score) G.best = r;
+  }
+  function wipeout(reason) {
+    if (G.mode === 'wipeout') return;
+    G.mode = 'wipeout'; G.wipe = { t: 0, reason,
+      bv: new V3(surfer.vx * 0.6, 3 + Math.random() * 2, surfer.vz * 0.6), bp: new V3(surfer.x, surfer.y, surfer.z), bspin: new V3(Math.random() * 6 - 3, Math.random() * 8 - 4, Math.random() * 6 - 3),
+      rv: new V3(surfer.vx * 0.7, 2.5, surfer.vz * 0.9 + 1.5), rp: new V3(surfer.x, surfer.y + 0.8, surfer.z), rspin: (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 4) };
+    flash(reason, 2.5);
+    rend.shake = 0.6;
+  }
+
+  // ---------------------------------------------------------------- input
+  addEventListener('keydown', (e) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Spacebar'].includes(e.key)) e.preventDefault();
+    keys[e.key.toLowerCase()] = true;
+    const k = e.key.toLowerCase();
+    if (G.mode === 'title' && (k === ' ' || k === 'enter')) { start(); return; }
+    if (k === 'c') { const order = ['follow', 'channel', 'drone', 'beach']; G.cam = order[(order.indexOf(G.cam) + 1) % order.length]; flash('Camera: ' + G.cam, 1); }
+    if (k === 'g') { G.stance *= -1; flash(G.stance < 0 ? 'Goofy foot (frontside on this left)' : 'Regular foot (backside on this left)', 1.5); }
+    if (k === 'o') { G.assist = !G.assist; flash('Auto pop-up ' + (G.assist ? 'on' : 'off'), 1.2); }
+    if (k === 'p' || k === 'escape') G.paused = !G.paused;
+    if (k === '[' || k === ']') { rend.px = clamp(rend.px + (k === ']' ? 1 : -1), 1, 6); rend.resize(); flash('Pixel size ' + rend.px, 1); }
+    if (k === 'h') $('help').classList.toggle('show');
+    if (G.mode === 'lineup') {
+      const list = incomingWaves();
+      if (k === 'arrowdown') G.sel = Math.min(G.sel + 1, Math.max(0, list.length - 1));
+      if (k === 'arrowup') G.sel = Math.max(0, G.sel - 1);
+      if (k === 'arrowleft') { G.takeX = clamp(G.takeX - 3, 11, 32); }
+      if (k === 'arrowright') { G.takeX = clamp(G.takeX + 3, 11, 32); }
+      if (k === ' ' && list[G.sel]) {
+        const lb = waveLabel(list[G.sel]);
+        if (lb.eta < 7) flash('Too close — pick a wave further out', 1.5); else goWave(list[G.sel]);
+      }
+    } else if (G.mode === 'paddle' || G.mode === 'waiting') {
+      if (k === ' ' && G.mode === 'paddle') popUp();
+      if (k === 'escape' || k === 'backspace') toLineup();
+    } else if (G.mode === 'summary' && (k === ' ' || k === 'enter') && G.summaryT > 0.6) toLineup();
+  });
+  addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+  // touch buttons
+  document.querySelectorAll('[data-key]').forEach(b => {
+    const k = b.dataset.key;
+    const down = (e) => { e.preventDefault(); keys[k] = true; dispatchEvent(new KeyboardEvent('keydown', { key: k === ' ' ? ' ' : b.dataset.code })); };
+    const up = (e) => { e.preventDefault(); keys[k] = false; };
+    b.addEventListener('touchstart', down, { passive: false }); b.addEventListener('touchend', up); b.addEventListener('mousedown', down); b.addEventListener('mouseup', up); b.addEventListener('mouseleave', up);
+  });
+  $('startBtn').addEventListener('click', start);
+  function start() { $('title').classList.add('hide'); toLineup(); Audio_.init(); }
+  addEventListener('resize', () => rend.resize());
+
+  function popUp() {
+    if (surfer.state !== 'paddle') return;
+    surfer.state = 'popup'; surfer.stateT = 0; G.mode = 'popup';
+    G.lateness = G.catchT || 0;
+  }
+
+  // ---------------------------------------------------------------- audio (rumble + crashes)
+  const Audio_ = {
+    ctx: null, init() {
+      if (this.ctx) return; try {
+        const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const len = ctx.sampleRate * 2, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+        let last = 0; for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; }
+        const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700;
+        const gain = ctx.createGain(); gain.gain.value = 0.15;
+        src.connect(lp); lp.connect(gain); gain.connect(ctx.destination); src.start();
+        this.gain = gain; this.lp = lp;
+        // hiss for spray / whitewater
+        const buf2 = ctx.createBuffer(1, len, ctx.sampleRate), d2 = buf2.getChannelData(0); for (let i = 0; i < len; i++) d2[i] = Math.random() * 2 - 1;
+        const s2 = ctx.createBufferSource(); s2.buffer = buf2; s2.loop = true; const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2500; bp.Q.value = 0.6;
+        const g2 = ctx.createGain(); g2.gain.value = 0; s2.connect(bp); bp.connect(g2); g2.connect(ctx.destination); s2.start(); this.hiss = g2;
+      } catch (e) { this.ctx = null; }
+    },
+    update(roar, hiss) {
+      if (!this.ctx) return; const t = this.ctx.currentTime;
+      this.gain.gain.setTargetAtTime(clamp(0.08 + roar * 0.5, 0, 0.7), t, 0.15);
+      this.lp.frequency.setTargetAtTime(400 + roar * 900, t, 0.2);
+      this.hiss.gain.setTargetAtTime(clamp(hiss * 0.12, 0, 0.15), t, 0.05);
+    },
+  };
+
+  // ---------------------------------------------------------------- per-frame game logic
+  const bwI = {};
+  function steerInput() {
+    let s = (keys['arrowright'] || keys['d'] ? 1 : 0) - (keys['arrowleft'] || keys['a'] ? 1 : 0);
+    // Rider-relative: right arrow = lean onto the rider's right rail. When the camera
+    // looks back at the rider, flip so the board turns toward the side pressed on screen.
+    if ((G.cam === 'channel' || G.cam === 'beach') && !window.__apActive) {
+      const cf = new V3(); camera.getWorldDirection(cf);
+      if (cf.x * surfer.fx + cf.z * surfer.fz < -0.2) s = -s;
+    }
+    return s;
+  }
+  function updateGame(dt) {
+    const sub = 4, h = dt / sub;
+    const mode = G.mode;
+    if (mode === 'title' || mode === 'lineup' || mode === 'waiting' || mode === 'summary') {
+      // sitting rider bobs and drifts
+      for (let i = 0; i < sub; i++) surfer.step(h, ocean, { steer: 0 });
+      if (mode === 'lineup' || mode === 'title' || mode === 'summary') {
+        // stay roughly in the lineup (a few lazy strokes)
+        surfer.vx += (LINEUP.x - surfer.x) * 0.02 * dt; surfer.vz += (LINEUP.z - surfer.z) * 0.02 * dt;
+        surfer.psi += (Math.PI - surfer.psi) * dt * 0.5;
+      }
+      if (mode === 'waiting') {
+        const w = G.wave; const c = Math.round(surfer.x) - S.COLX0;
+        surfer.psi += (0.32 - surfer.psi) * dt * 2;
+        // hold position: a few strokes against the drift
+        surfer.vx += ((G.spot.x - surfer.x) * 0.8 - surfer.vx * 0.8) * dt; surfer.vz += ((G.spot.z - surfer.z) * 0.8 - surfer.vz * 0.6) * dt;
+        const dz = surfer.z - w.colZ[c];
+        const eta = dz / Math.max(4, w.colC[c]);
+        if (eta < 6.0 || w.dead) { surfer.state = 'paddle'; surfer.stateT = 0; surfer.paddling = true; G.mode = 'paddle'; G.catchT = 0; G.caught = false; }
+      }
+      if (mode === 'summary') G.summaryT += dt;
+      return;
+    }
+    if (mode === 'wipeout') { updateWipeout(dt); return; }
+    const r = G.ride;
+    for (let i = 0; i < sub; i++) {
+      const input = { steer: steerInput(), weight: (keys['arrowup'] || keys['w'] ? 1 : 0) - (keys['arrowdown'] || keys['s'] ? 1 : 0) };
+      if (surfer.state === 'paddle') {
+        surfer.paddling = true;
+        const SP = S.SP; SP.paddle = (keys['arrowup'] || keys['w']) ? 1.9 : 1.55;
+      }
+      surfer.step(h, ocean, input);
+    }
+    const inf = surfer.info, bw = inf.wave;
+    if (surfer.state === 'paddle') {
+      // catch detection: board moving with the wave on its front face
+      if (bw) {
+        const vn = surfer.vx * bw.dx + surfer.vz * bw.dz;
+        const caught = bw.d > -0.8 && bw.d < bw.wf + 0.5 && vn > 0.7 * bw.c && surfer.slope > 0.12;
+        if (caught) { G.caught = true; G.catchT += dt; } else if (G.caught) G.catchT += dt;
+        if (G.caught && G.assist && G.catchT > 0.2) popUp();
+        if (G.caught && !G.assist && G.catchT > 1.6) wipeout('Too late on the pop-up — pearled');
+        if (bw.age >= 0 && bw.d > -1 && bw.d < bw.wf + 1 && bw.Hw > 0.6) wipeout('Caught inside by the whitewater');
+        if (bw.d < -0.4 * bw.wb && surfer.stateT > 2) { flash('Missed it — the wave rolled under you', 2); setTimeout(() => { if (G.mode === 'paddle') toLineup(); }, 1200); G.mode = 'missed'; }
+      } else if (surfer.stateT > 12) toLineup();
+    }
+    if (surfer.state === 'popup') {
+      const sa = surfer.slope * (surfer.gx * -surfer.fx + surfer.gz * -surfer.fz) / Math.max(0.01, surfer.slope);
+      if (surfer.slope > 1.3 && sa > 0.8) wipeout('Pearled on a late drop');
+    }
+    if (surfer.state === 'ride' && bw) {
+      r.t += dt; r.maxSpeed = Math.max(r.maxSpeed, surfer.speed); r.maxG = Math.max(r.maxG, surfer.gn / 9.81); r.dist += surfer.speed * dt;
+      const u = bw.d / bw.wf;
+      const p = S.profileParams(bw.H, bw.wave.colL[bw.col], bw.r, bw.age, bw.Hw);
+      const tImp = Math.sqrt(2 * 0.9 * Math.max(0.3, bw.wave.colHb[bw.col]) / 9.81) * 1.05;
+      if (bw.age >= 0) {
+        if (bw.age < 0.35 && u < 0.25 && bw.d > -0.6) wipeout('Went over the falls');
+        else if (bw.age < tImp && u > 0.15 && bw.d < bw.wf + 0.8) { r.tube += dt; G.inTube = true; }
+        else if (bw.age >= tImp && bw.d > -1.2 && bw.d < p.wf + 1.0) {
+          if (bw.Hw > 0.9) wipeout(G.inTube ? 'Closed out in the barrel' : 'Swallowed by the whitewater');
+          else { // small foam: survivable, but it shoves and destabilises
+            surfer.vx += bw.dx * 2.5 * dt; surfer.vz += bw.dz * 2.5 * dt; surfer.bal += dt * 0.5;
+          }
+        }
+      } else G.inTube = false;
+      if (surfer.bal > 1) wipeout(Math.abs(surfer.lean) > Math.abs(surfer.leanReq) ? 'Buried the rail — too much lean for your speed' : 'Lost your balance');
+      if (surfer.skid > 3.2) wipeout('Spun out — fins let go');
+      const atChannel = surfer.x > 36;
+      if (bw.d < -0.3 * bw.wb) { if (r.t < 1.5) wipeout('Fell off the back'); else if (atChannel) endRide('Kicked out into the channel', true); else endRide('Pulled out over the back', false); }
+      if (atChannel && r.t > 3 && G.mode === 'ride') { flash('Made the channel!', 1.5); }
+      if (surfer.x > 41 && r.t > 3 && G.mode === 'ride') endRide('Rode it all the way to the channel', true);
+      const dep = S.depth(surfer.x, surfer.z);
+      const sAlong = (surfer.x - S.REEF.peakX) * Math.cos(65 * Math.PI / 180) + (surfer.z - S.REEF.peakZ) * Math.sin(65 * Math.PI / 180);
+      if (r.t > 3 && sAlong > S.REEF.endS - 2 && dep > 3.6 && bw.age < 0) endRide('Kicked out in the channel', true);
+      // turns
+      trackTurns(dt, bw);
+      if (G.mode === 'ride' && r.t > 60) endRide('Long ride', true);
+    }
+    if (surfer.state === 'ride' && G.mode === 'popup') { G.mode = 'ride'; if (G.lateness > 0.8) flash('Late drop!', 1); }
+  }
+  function trackTurns(dt, bw) {
+    const r = G.ride, yr = surfer.yawRate;
+    if (Math.abs(yr) > 0.55) {
+      if (!r.turnStart || Math.sign(yr) !== r.turnStart.sign) r.turnStart = { sign: Math.sign(yr), u: bw.d / bw.wf, acc: 0, g: 0, v: surfer.speed, spray: 0, h0: Math.atan2(surfer.fx * bw.dz - surfer.fz * bw.dx, surfer.fx * bw.dx + surfer.fz * bw.dz) };
+      const ts = r.turnStart; ts.acc += yr * dt; ts.g = Math.max(ts.g, surfer.gn / 9.81); ts.v = Math.max(ts.v, surfer.speed); ts.spray += surfer.spray * dt;
+    } else if (r.turnStart) {
+      const ts = r.turnStart; r.turnStart = null;
+      const ang = Math.abs(ts.acc) * 57.3;
+      if (ang > 45) {
+        // heading relative to the wave: + = down the face
+        const h1 = Math.atan2(surfer.fx * bw.dz - surfer.fz * bw.dx, surfer.fx * bw.dx + surfer.fz * bw.dz);
+        let type = 'Carve';
+        if (ts.u > 0.5) type = 'Bottom turn'; else if (ts.u < 0.35) type = ang > 130 ? 'Cutback' : 'Top turn';
+        if (ang > 150 && ts.u >= 0.35) type = 'Roundhouse cutback';
+        const q = ang * (0.5 + ts.v / 8) * (0.6 + ts.g * 0.4) * (1 + ts.spray * 0.5);
+        const t = { type, ang, g: ts.g, v: ts.v, score: Math.round(q) };
+        r.turns.push(t); G.popups.push({ text: `${type} ${ang.toFixed(0)}°  ${ts.g.toFixed(1)}g`, t: 0 });
+      }
+    }
+  }
+  function updateWipeout(dt) {
+    const W = G.wipe; W.t += dt;
+    W.bv.y -= 9.81 * dt; W.bp.addScaledVector(W.bv, dt);
+    const eb = ocean.eta(W.bp.x, W.bp.z); if (W.bp.y < eb) { W.bp.y = eb; W.bv.multiplyScalar(0.9); W.bv.y = Math.abs(W.bv.y) * 0.2; }
+    const sample = {}; ocean.sample(W.bp.x, W.bp.z, sample); W.bp.x += sample.ux * dt; W.bp.z += sample.uz * dt;
+    W.rv.y -= 9.81 * dt; W.rp.addScaledVector(W.rv, dt);
+    const er = ocean.eta(W.rp.x, W.rp.z);
+    if (W.rp.y < er - 0.3) { W.rp.y = er - 0.3 - Math.min(1.5, (W.t - 0.6) * 0.8); W.rv.set(sample.ux * 0.8, 0, sample.uz * 0.8); W.under = true; }
+    if (W.t > 3.4) { const r = G.ride; if (r) { r.result = W.reason; endRide(W.reason, false); } else toLineup(); }
+  }
+
+  // ---------------------------------------------------------------- avatar pose
+  const P = {}; ['hip', 'hipF', 'hipB', 'kneeF', 'kneeB', 'ankF', 'ankB', 'toeF', 'toeB', 'chest', 'neck', 'headC', 'shF', 'shB', 'elF', 'elB', 'haF', 'haB'].forEach(k => P[k] = new V3());
+  const PP = {}; Object.keys(P).forEach(k => PP[k] = new V3()); // prone pose (for pop-up blend)
+  let animT = 0;
+  const boardM = new THREE.Matrix4();
+  function poseStanding(out, comp, leanX, fwd, armSwing, flail) {
+    const s = G.stance; // +1 faces +X (regular toeside right)
+    const zF = 0.32, zB = -0.40;
+    out.ankF.set(0, 0.10, zF); out.ankB.set(0, 0.10, zB);
+    out.toeF.set(s * 0.13, 0.08, zF + 0.05); out.toeB.set(s * 0.13, 0.08, zB - 0.02);
+    const hipY = 0.97 - comp * 0.42;
+    out.hip.set(s * (0.05 + comp * 0.10) + leanX * 0.22, hipY, (zF + zB) / 2 + fwd * 0.13);
+    out.hipF.copy(out.hip).add(_a.set(0, 0, 0.12)); out.hipB.copy(out.hip).add(_a.set(0, 0, -0.12));
+    const kneeHint = new V3(s * 1, 0.1, 0.25);
+    ik(out.hipF, out.ankF, 0.46, 0.46, kneeHint, out.kneeF);
+    ik(out.hipB, out.ankB, 0.46, 0.46, new V3(s * 1, 0.1, -0.15), out.kneeB);
+    // torso: bends forward toward the facing side with compression, leans with the rail
+    const bend = 0.25 + comp * 0.75;
+    const tl = 0.56;
+    out.chest.copy(out.hip).add(_a.set(s * Math.sin(bend) * tl + leanX * 0.25, Math.cos(bend) * tl, fwd * 0.12 + 0.03));
+    const tw = 0.35; // shoulders open slightly toward the nose
+    out.shF.copy(out.chest).add(_a.set(-s * Math.sin(tw) * 0.19 * 0.3, -0.02, Math.cos(tw) * 0.19));
+    out.shB.copy(out.chest).add(_a.set(s * Math.sin(tw) * 0.19 * 0.3, -0.02, -Math.cos(tw) * 0.19));
+    out.neck.copy(out.chest).add(_a.set(s * 0.04, 0.07, 0.02));
+    out.headC.copy(out.neck).add(_a.set(s * 0.05, 0.16, 0.06));
+    // arms: lead arm forward toward the line, trail arm out back; swing with the turn
+    const fl = flail;
+    out.haF.copy(out.shF).add(_a.set(s * (0.28 + armSwing * 0.25) + fl * Math.sin(animT * 13) * 0.3, -0.20 + comp * 0.1 + fl * Math.cos(animT * 11) * 0.3, 0.42 - Math.abs(armSwing) * 0.1));
+    out.haB.copy(out.shB).add(_a.set(s * (0.10 - armSwing * 0.35) + fl * Math.cos(animT * 12) * 0.3, -0.30 - Math.max(0, -armSwing * s) * 0.25 + fl * Math.sin(animT * 9) * 0.3, -0.36));
+    ik(out.shF, out.haF, 0.29, 0.28, new V3(0, -1, 0.3), out.elF);
+    ik(out.shB, out.haB, 0.29, 0.28, new V3(0, -1, -0.3), out.elB);
+  }
+  function poseProne(out, stroke, paddling) {
+    out.hip.set(0, 0.17, -0.42); out.hipF.set(0.1, 0.16, -0.42); out.hipB.set(-0.1, 0.16, -0.42);
+    out.kneeF.set(0.12, 0.13, -0.85); out.kneeB.set(-0.12, 0.13, -0.85);
+    out.ankF.set(0.13, 0.22, -1.25 + Math.sin(stroke * 2) * 0.03); out.ankB.set(-0.13, 0.22, -1.25 - Math.sin(stroke * 2) * 0.03);
+    out.toeF.copy(out.ankF).add(_a.set(0, 0.05, -0.12)); out.toeB.copy(out.ankB).add(_a.set(0, 0.05, -0.12));
+    out.chest.set(0, 0.26, 0.12); out.neck.set(0, 0.31, 0.2); out.headC.set(0, 0.40, 0.34);
+    out.shF.set(0.2, 0.25, 0.1); out.shB.set(-0.2, 0.25, 0.1);
+    const arm = (sh, ph, side, el, ha) => {
+      if (paddling) {
+        const a = ph % (Math.PI * 2);
+        // recovery over the top, catch forward, pull under the board edge
+        ha.set(side * (0.30 + 0.05 * Math.cos(a)), 0.25 + 0.42 * Math.sin(a) - (Math.sin(a) < 0 ? 0.25 * -Math.sin(a) : 0), 0.1 + 0.55 * Math.cos(a));
+      } else ha.set(side * 0.32, -0.15, 0.25);
+      ik(sh, ha, 0.29, 0.28, new V3(side, 0.5, -0.5), el);
+    };
+    arm(out.shF, stroke, 1, out.elF, out.haF); arm(out.shB, stroke + Math.PI, -1, out.elB, out.haB);
+  }
+  function poseSit(out, t) {
+    out.hip.set(0, 0.14, -0.25); out.hipF.set(0.11, 0.13, -0.2); out.hipB.set(-0.11, 0.13, -0.2);
+    out.kneeF.set(0.3, 0.05, 0.1); out.kneeB.set(-0.3, 0.05, 0.1);
+    out.ankF.set(0.33, -0.38 + Math.sin(t * 1.3) * 0.05, 0.2); out.ankB.set(-0.33, -0.38 + Math.cos(t * 1.1) * 0.05, 0.15);
+    out.toeF.copy(out.ankF).add(_a.set(0, -0.05, 0.12)); out.toeB.copy(out.ankB).add(_a.set(0, -0.05, 0.12));
+    out.chest.set(0, 0.68, -0.18); out.neck.set(0, 0.76, -0.16); out.headC.set(0, 0.92, -0.12);
+    out.shF.set(0.19, 0.64, -0.18); out.shB.set(-0.19, 0.64, -0.18);
+    out.haF.set(0.28, 0.1, 0.12); out.haB.set(-0.28, 0.1, 0.12);
+    ik(out.shF, out.haF, 0.29, 0.28, new V3(1, 0, -0.5), out.elF); ik(out.shB, out.haB, 0.29, 0.28, new V3(-1, 0, -0.5), out.elB);
+  }
+  const tmpPose = {}; Object.keys(P).forEach(k => tmpPose[k] = new V3());
+  let smoothComp = 0.3, smoothSwing = 0;
+  function updateAvatar(dt) {
+    animT += dt;
+    const W = G.wipe;
+    const ns = new V3(-surfer.gx || 0, 1, -surfer.gz || 0).normalize();
+    let f = new V3(surfer.fx, 0, surfer.fz); f.addScaledVector(ns, -f.dot(ns)).normalize();
+    let rgt = new V3().crossVectors(f, ns);
+    const lean = surfer.state === 'ride' ? surfer.lean : surfer.lean * 0.5;
+    const up = ns.clone().multiplyScalar(Math.cos(lean)).addScaledVector(rgt, Math.sin(lean));
+    const rr = rgt.clone().multiplyScalar(Math.cos(lean)).addScaledVector(ns, -Math.sin(lean));
+    const sitSink = surfer.state === 'sit' ? -0.12 : surfer.state === 'paddle' ? -0.03 : 0;
+    const bp = new V3(surfer.x, surfer.y + 0.04 + sitSink, surfer.z);
+    boardM.makeBasis(rr, up, f).setPosition(bp);
+    if (G.mode === 'wipeout' && W) {
+      // board tumbles on its own; rider is thrown with the lip
+      const bm = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(W.bspin.x * W.t, W.bspin.y * W.t, W.bspin.z * W.t)).setPosition(W.bp);
+      avatar.matrixAutoUpdate = false; avatar.matrix.copy(bm);
+      body.matrixAutoUpdate = false;
+      const rm = new THREE.Matrix4().makeRotationAxis(rgt, W.rspin * Math.min(W.t, 1.2)).setPosition(W.rp);
+      body.matrix.copy(rm.multiply(new THREE.Matrix4().makeTranslation(0, -0.6, 0)));
+      body.visible = W.t < 2.6;
+      poseStanding(P, 0.4, 0, 0, 0, 1);
+      applyPose(P);
+      return;
+    }
+    avatar.matrixAutoUpdate = false; avatar.matrix.copy(boardM);
+    body.matrixAutoUpdate = false; body.matrix.copy(boardM);
+    // compression from g-load, arm swing from yaw
+    const gl = surfer.gn / 9.81;
+    const crouch = (keys['arrowdown'] || keys['s']) ? 0.2 : (keys['arrowup'] || keys['w']) ? -0.05 : 0;
+    smoothComp += (clamp(0.28 + (gl - 1) * 0.55 + Math.abs(surfer.lean) * 0.35 + crouch + (G.inTube ? 0.3 : 0), 0.08, 0.92) - smoothComp) * Math.min(1, dt * 7);
+    smoothSwing += (clamp(surfer.yawRate * 0.45, -1, 1) - smoothSwing) * Math.min(1, dt * 5);
+    const flail = clamp((surfer.bal - 0.35) * 1.2, 0, 1);
+    const st = surfer.state;
+    if (st === 'sit') poseSit(P, animT);
+    else if (st === 'paddle') poseProne(P, animT * (keys['arrowup'] ? 7.5 : 6), surfer.paddling);
+    else if (st === 'popup') {
+      poseProne(PP, animT * 6, false);
+      poseStanding(tmpPose, 0.85, 0, 0.3, 0, 0);
+      const k = sstep(0, 1, surfer.stateT / 0.42);
+      for (const n in P) P[n].lerpVectors(PP[n], tmpPose[n], k);
+    } else {
+      // leanX: extra body lean relative to the board (into the turn)
+      const extra = clamp(surfer.leanReq - surfer.lean, -0.4, 0.4);
+      poseStanding(P, smoothComp, Math.sin(extra) * G.stance, (surfer.weight || 0), smoothSwing * -G.stance, flail);
+    }
+    applyPose(P);
+    body.visible = true;
+  }
+  function applyPose(P) {
+    placeLimb(L_.shinF, P.ankF, P.kneeF, 0.10, 0.11); placeLimb(L_.shinB, P.ankB, P.kneeB, 0.10, 0.11);
+    placeLimb(L_.thighF, P.kneeF, P.hipF, 0.14, 0.15); placeLimb(L_.thighB, P.kneeB, P.hipB, 0.14, 0.15);
+    placeLimb(L_.footF, P.ankF, P.toeF, 0.08, 0.06); placeLimb(L_.footB, P.ankB, P.toeB, 0.08, 0.06);
+    placeLimb(L_.pelvis, P.hipB, P.hipF, 0.30, 0.20);
+    placeLimb(L_.torso, P.hip, P.chest, 0.24, 0.36);
+    placeLimb(L_.uarmF, P.shF, P.elF, 0.09, 0.09); placeLimb(L_.uarmB, P.shB, P.elB, 0.09, 0.09);
+    placeLimb(L_.farmF, P.elF, P.haF, 0.075, 0.075); placeLimb(L_.farmB, P.elB, P.haB, 0.075, 0.075);
+    placeLimb(L_.neck, P.chest, P.neck, 0.08, 0.08);
+    head.position.copy(P.headC);
+    head.lookAt(_a.copy(P.headC).add(_b.set(0, -0.05, 1)));
+    // torso box is wide across the shoulders: orient its depth toward the facing side
+    L_.torso.rotateY(0);
+  }
+
+  // ---------------------------------------------------------------- spray from the rail
+  function sprayFromRail(dt) {
+    if (surfer.state !== 'ride' || G.mode === 'wipeout') return;
+    const amt = surfer.spray;
+    if (amt < 0.08) return;
+    const n = Math.min(40, amt * 60 * dt * 30);
+    const rx = -surfer.fz * Math.sign(surfer.lean), rz = surfer.fx * Math.sign(surfer.lean); // outside of the turn
+    for (let i = 0; i < n; i++) {
+      const back = -0.5 - Math.random() * 0.4;
+      const v = surfer.speed * (0.5 + Math.random() * 0.5);
+      rend.spawn(surfer.x + surfer.fx * back - rx * 0.2, surfer.y + 0.1, surfer.z + surfer.fz * back - rz * 0.2,
+        -rx * v * 0.9 + surfer.vx * 0.3 + (Math.random() - 0.5), 1.5 + Math.random() * 3 * Math.min(1.5, amt), -rz * v * 0.9 + surfer.vz * 0.3 + (Math.random() - 0.5),
+        0.18 + Math.random() * 0.25, 0.5 + Math.random() * 0.5, 0.5, 2, 1.0, 0.8);
+    }
+  }
+
+  // ---------------------------------------------------------------- camera
+  const camPos = new V3(LINEUP.x, 3, LINEUP.z + 8), camLook = new V3(LINEUP.x, 1, LINEUP.z - 30);
+  const camHead = new V3(0, 0, 1);
+  function updateCamera(dt) {
+    const sp = new V3(surfer.x, surfer.y, surfer.z);
+    if (G.mode === 'wipeout' && G.wipe) sp.copy(G.wipe.rp);
+    let wantPos, wantLook, k = 3, fov = 55;
+    const bw = surfer.info.wave;
+    const n = bw ? new V3(bw.dx, 0, bw.dz) : new V3(0, 0, 1);
+    const tng = new V3(n.z, 0, -n.x); // along the crest toward the channel
+    if (G.mode === 'title') {
+      const t = rend.time * 0.05;
+      wantPos = new V3(60 + Math.cos(t) * 20, 14, 10 + Math.sin(t) * 15); wantLook = new V3(10, 0, -30); k = 1;
+    } else if (G.mode === 'lineup' || G.mode === 'summary') {
+      wantPos = sp.clone().add(new V3(-3, 3.2, 8.5)); wantLook = sp.clone().add(new V3(3, 0.6, -40)); k = 2;
+      const list = incomingWaves(); const w = list[G.sel];
+      if (w && G.mode === 'lineup') { const c = G.takeX - S.COLX0; wantLook.lerp(new V3(G.takeX, 1, w.colZ[c]), 0.35); }
+    } else if (G.mode === 'waiting' || G.mode === 'paddle' || G.mode === 'missed') {
+      const w = G.wave; const c = Math.round(surfer.x) - S.COLX0;
+      wantPos = sp.clone().add(new V3(-5, 3.2, 9)); wantLook = new V3(surfer.x + 2, 1.2, w ? Math.min(surfer.z - 4, w.colZ[c] + 2) : surfer.z - 20); k = 2.5;
+      if (G.mode === 'paddle' && G.cam !== 'follow') { wantPos = null; }
+    }
+    if (!wantPos) {
+      // riding (or paddling with a ride camera)
+      const v = new V3(surfer.vx, 0, surfer.vz);
+      const sp2 = v.length();
+      const dir = sp2 > 1.5 ? v.normalize() : new V3(surfer.fx, 0, surfer.fz);
+      // follow camera heading: blend of travel direction and down-the-line
+      const target = dir.clone().multiplyScalar(0.55).add(tng.clone().multiplyScalar(0.45)).normalize();
+      camHead.lerp(target, Math.min(1, dt * 1.6)).normalize();
+      if (G.cam === 'follow') {
+        // water-photographer view: in front of the face, a little behind, never inside the whitewater
+        wantPos = sp.clone().addScaledVector(camHead, -4.5).addScaledVector(n, 7.5).add(new V3(0, 2.6, 0));
+        wantLook = sp.clone().addScaledVector(camHead, 3.5).addScaledVector(n, -1).add(new V3(0, 0.9, 0)); k = 3.5; fov = 60;
+      } else if (G.cam === 'channel') {
+        wantPos = sp.clone().addScaledVector(tng, 20).addScaledVector(n, 10).add(new V3(0, 3.0, 0)); wantPos.y = 3.0;
+        wantLook = sp.clone().addScaledVector(tng, -2.5).add(new V3(0, 1.4, 0)); k = 1.5; fov = 26;
+      } else if (G.cam === 'drone') {
+        wantPos = sp.clone().add(new V3(0, 30, 0)).addScaledVector(n, 16); wantLook = sp.clone().addScaledVector(tng, 4); k = 2;
+      } else { // beach: long lens from the shore
+        wantPos = new V3(sp.x - 10, 9, 120); wantLook = sp.clone().add(new V3(0, 1, 0)); k = 3;
+      }
+    }
+    if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); rend.partMat.uniforms.uScale.value = rend.H / (2 * Math.tan(camera.fov * Math.PI / 360)); }
+    camPos.lerp(wantPos, Math.min(1, dt * k)); camLook.lerp(wantLook, Math.min(1, dt * k * 1.5));
+    // keep the camera above the water surface
+    const e = ocean.eta(camPos.x, camPos.z); if (camPos.y < e + 0.8) camPos.y = e + 0.8;
+    camera.position.copy(camPos);
+    if (rend.shake > 0) { rend.shake -= dt; camera.position.add(new V3((Math.random() - 0.5) * rend.shake, (Math.random() - 0.5) * rend.shake, 0)); }
+    camera.lookAt(camLook);
+    // wave marker
+    const lw = G.mode === 'lineup' ? incomingWaves()[G.sel] : (G.mode === 'waiting' ? G.wave : null);
+    marker.visible = !!lw;
+    if (lw) { const c = G.takeX - S.COLX0; marker.position.set(G.takeX, lw.colH[c] + 4 + Math.sin(rend.time * 3) * 0.4, lw.colZ[c]); const sc = clamp(camPos.distanceTo(marker.position) / 70, 0.4, 3); marker.scale.setScalar(sc); }
+    const under = G.mode === 'wipeout' && G.wipe && G.wipe.under && G.wipe.t < 3.2;
+    $('under').style.opacity = under ? 1 : 0;
+  }
+
+  // ---------------------------------------------------------------- HUD + minimap
+  const mm = $('mini'), mctx = mm.getContext('2d');
+  const MM = { x0: -70, x1: 110, z0: -140, z1: 170 };
+  const mmBg = document.createElement('canvas');
+  (function drawMini() {
+    const W = mmBg.width = 180, H = mmBg.height = 310; const c = mmBg.getContext('2d'); const img = c.createImageData(W, H);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const x = MM.x0 + i * (MM.x1 - MM.x0) / W, z = MM.z1 - j * (MM.z1 - MM.z0) / H; const h = S.depth(x, z); const o = (j * W + i) * 4;
+      if (h < 0) { img.data[o] = 214; img.data[o + 1] = 196; img.data[o + 2] = 140; }
+      else { const t = Math.min(1, h / 12); img.data[o] = 60 + 50 * (1 - t); img.data[o + 1] = 120 + 100 * (1 - t); img.data[o + 2] = 150 + 70 * (1 - t); }
+      img.data[o + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+  })();
+  const mmX = (x) => (x - MM.x0) / (MM.x1 - MM.x0) * mm.width, mmY = (z) => (MM.z1 - z) / (MM.z1 - MM.z0) * mm.height;
+  function drawMinimap() {
+    mm.width = 180; mm.height = 310;
+    // flip horizontally so the view matches looking out to sea? keep map: island at top
+    mctx.save(); mctx.translate(mm.width, mm.height); mctx.scale(-1, -1);
+    mctx.drawImage(mmBg, 0, 0);
+    const list = (G.mode === 'lineup') ? incomingWaves() : [];
+    for (const w of ocean.waves) {
+      mctx.beginPath(); let started = false;
+      for (let x = MM.x0; x <= MM.x1; x += 2) {
+        const c = x - S.COLX0; if (!w.colOk[c]) { started = false; continue; }
+        const X = mmX(x), Y = mmY(w.colZ[c]);
+        if (!started) { mctx.moveTo(X, Y); started = true; } else mctx.lineTo(X, Y);
+      }
+      const sel = (list[G.sel] === w) || (G.wave === w);
+      mctx.strokeStyle = sel ? '#ffd23a' : 'rgba(255,255,255,0.75)'; mctx.lineWidth = sel ? 2.5 : 1 + w.H0 * 0.6; mctx.stroke();
+      for (let x = MM.x0; x <= MM.x1; x += 2) { const c = x - S.COLX0; if (w.colOk[c] && w.colAge[c] >= 0 && w.colHw[c] > 0.3) { mctx.fillStyle = '#fff'; mctx.fillRect(mmX(x) - 1.5, mmY(w.colZ[c]) - 1.5, 3, 3); } }
+    }
+    mctx.fillStyle = '#ff5a2a'; mctx.beginPath(); mctx.arc(mmX(surfer.x), mmY(surfer.z), 3.5, 0, 7); mctx.fill();
+    if (G.mode === 'lineup') { const zb = breakZ(G.takeX, 1.3); mctx.strokeStyle = '#ffd23a'; mctx.strokeRect(mmX(G.takeX) - 3, mmY(zb) - 3, 6, 6); }
+    mctx.restore();
+  }
+  let hudT = 0;
+  function updateHUD(dt) {
+    hudT += dt; if (hudT < 0.08) return; hudT = 0;
+    const m = G.mode;
+    $('lineupPanel').style.display = m === 'lineup' ? 'block' : 'none';
+    if (m === 'lineup') {
+      const list = incomingWaves().slice(0, 6);
+      G.sel = Math.min(G.sel, Math.max(0, list.length - 1));
+      $('waveList').innerHTML = list.length ? list.map((w, i) => { const l = waveLabel(w); return `<li class="${i === G.sel ? 'sel' : ''} ${w.isSet ? 'set' : ''}"><b>${l.ft.toFixed(0)} ft</b> <span>${l.Hb.toFixed(1)} m</span> <em>${l.set}</em> <i>${l.eta.toFixed(0)} s</i></li>`; }).join('') : '<li class="none">Flat spell… hold T to wait</li>';
+      $('takeSpot').textContent = G.takeX < 16 ? 'Deep at the peak' : G.takeX < 24 ? 'Peak shoulder' : 'Down the line';
+    }
+    const riding = m === 'ride' || m === 'popup' || m === 'paddle';
+    $('ridePanel').style.display = riding ? 'block' : 'none';
+    if (riding) {
+      $('spd').textContent = (surfer.speed * 3.6).toFixed(0);
+      $('rail').textContent = (Math.abs(surfer.lean) * 57.3).toFixed(0) + '°';
+      $('gl').textContent = (surfer.gn / 9.81).toFixed(1) + 'g';
+      $('rt').textContent = G.ride ? G.ride.t.toFixed(1) + 's' : '0.0s';
+      $('balBar').style.width = clamp(surfer.bal * 100, 0, 100) + '%';
+      $('balBar').style.background = surfer.bal > 0.6 ? '#ff4a2a' : surfer.bal > 0.3 ? '#ffb02a' : '#5fe08a';
+      $('tube').style.opacity = G.inTube && m === 'ride' ? 1 : 0;
+      const prompt = m === 'paddle' ? (G.caught ? (G.assist ? 'Popping up…' : 'POP UP!  [Space]') : 'Paddling… ↑ paddle harder · ←/→ angle') : '';
+      $('prompt').textContent = prompt; $('prompt').className = G.caught ? 'hot' : '';
+    } else { $('prompt').textContent = ''; $('tube').style.opacity = 0; }
+    // popups
+    const pop = G.popups.filter(p => p.t < 1.8);
+    $('popups').innerHTML = pop.map(p => `<div style="opacity:${1 - Math.max(0, p.t - 1.2) / 0.6};transform:translateY(${-p.t * 22}px)">${p.text}</div>`).join('');
+    // message
+    $('msg').textContent = G.msgT > 0 ? G.msg : ''; $('msg').style.opacity = G.msgT > 0 ? 1 : 0;
+    // summary
+    $('summary').classList.toggle('show', m === 'summary');
+    if (m === 'summary' && G.summary && !G.summary.shown) {
+      const r = G.summary; r.shown = true;
+      const best = r.turns.slice().sort((a, b) => b.score - a.score)[0];
+      $('sumTitle').textContent = r.result; $('sumTitle').className = r.good ? 'good' : 'bad';
+      $('sumBody').innerHTML = `
+        <div><span>Wave</span><b>${r.label.ft.toFixed(0)} ft · ${r.label.set}</b></div>
+        <div><span>Ride time</span><b>${r.t.toFixed(1)} s</b></div>
+        <div><span>Distance</span><b>${r.dist.toFixed(0)} m</b></div>
+        <div><span>Top speed</span><b>${(r.maxSpeed * 3.6).toFixed(0)} km/h</b></div>
+        <div><span>Turns</span><b>${r.turns.length}</b></div>
+        <div><span>Best turn</span><b>${best ? `${best.type} ${best.ang.toFixed(0)}° @ ${(best.v * 3.6).toFixed(0)} km/h` : '—'}</b></div>
+        <div><span>Barrel time</span><b>${r.tube.toFixed(1)} s</b></div>
+        <div class="score"><span>Score</span><b>${r.score}</b></div>`;
+    }
+    $('stats').textContent = G.rides ? `Rides ${G.rides} · best ${G.best ? G.best.score : 0}` : '';
+  }
+
+  // ---------------------------------------------------------------- main loop
+  let last = performance.now(), fpsAcc = 0, fpsN = 0;
+  window.__perf = {};
+  function frame(now) {
+    let dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (G.paused) { requestAnimationFrame(frame); return; }
+    const fast = (keys['t'] && (G.mode === 'lineup' || G.mode === 'title')) ? 4 : 1;
+    const t0 = performance.now();
+    for (let i = 0; i < fast; i++) {
+      ocean.step(dt);
+    }
+    ocean.resampleAll();
+    const t1 = performance.now();
+    updateGame(dt);
+    updateAvatar(dt);
+    sprayFromRail(dt);
+    updateCamera(dt);
+    G.msgT -= dt; G.popups.forEach(p => p.t += dt);
+    const t2 = performance.now();
+    rend.render(dt);
+    const t3 = performance.now();
+    drawMinimap(); updateHUD(dt);
+    // audio: roar from whitewater near the camera
+    let roar = 0; for (const w of ocean.waves) for (let x = -20; x < 70; x += 6) { const c = x - S.COLX0; if (w.colAge[c] >= 0) { const d = Math.hypot(x - camera.position.x, w.colZ[c] - camera.position.z); roar += w.colHw[c] * w.colHw[c] / (20 + d * d * 0.05); } }
+    Audio_.update(clamp(roar * 0.6, 0, 1), surfer.state === 'ride' ? surfer.spray : 0);
+    fpsAcc += dt; fpsN++;
+    if (fpsAcc > 1) { window.__perf = { fps: fpsN / fpsAcc, sim: t1 - t0, game: t2 - t1, render: t3 - t2 }; $('fps').textContent = Math.round(fpsN / fpsAcc) + ' fps'; fpsAcc = 0; fpsN = 0; }
+    window.__frames = (window.__frames || 0) + 1;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__G = G; window.__surfer = surfer; window.__ocean = ocean; window.__rend = rend; window.__goWave = goWave; window.__incoming = incomingWaves; window.__keys = keys; window.__start = start;
+})();
+
+</script>
+</body></html>
