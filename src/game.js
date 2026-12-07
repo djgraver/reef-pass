@@ -364,7 +364,7 @@
       const tImp = Math.sqrt(2 * 0.9 * Math.max(0.3, bw.wave.colHb[bw.col]) / 9.81) * 1.05;
       if (bw.age >= 0) {
         if (bw.age < 0.35 && u < 0.25 && bw.d > -0.6) wipeout('Went over the falls');
-        else if (bw.age < tImp && u > 0.15 && bw.d < bw.wf + 0.8) { r.tube += dt; G.inTube = true; }
+        else if (bw.age < tImp * 2.2 && u > 0.15 && bw.d < bw.wf + 0.8) { r.tube += dt; G.inTube = true; }
         else if (bw.age >= tImp && bw.d > -1.2 && bw.d < p.wf + 1.0) {
           if (bw.Hw > 0.9) wipeout(G.inTube ? 'Closed out in the barrel' : 'Swallowed by the whitewater');
           else { // small foam: survivable, but it shoves and destabilises

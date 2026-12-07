@@ -1,4 +1,4 @@
-# Reef Pass (v3)
+# Reef Pass (v4)
 
 A physics-first surfing game in the browser. A left-hand reef pass off a small island: pick a wave from the set, get planked into position, paddle in, and carve to the channel.
 
@@ -13,7 +13,7 @@ A physics-first surfing game in the browser. A left-hand reef pass off a small i
 ## How it works
 - **Waves** (`src/physics.js`): linear dispersion, crest lines advanced with an eikonal (Huygens) solver so they refract around the reef, energy flux conserved along the crest (shoaling + focusing), depth-limited breaking with an Iribarren-number breaker type, bore decay, and sets of 4-7 waves with lulls.
 - **Surfer** (`src/physics.js`): planing board on the moving surface with gravity, orbital water flow, planing drag, fin/rail grip, rider lean as a damped spring (the heavy feel), coordinated carving (turn radius = v² / g tan(lean), never tighter than the rail's own curve), skid when the fins let go, plus balance.
-- **Rendering** (`src/render.js`): low-res pixel WebGL; wave faces shaded by height on the face (dark base, translucent lit band under the crest), throwing-lip curtain, a solid rolling whitewater wall mesh per breaking column with spray particles on top, foam field.
+- **Rendering** (`src/render.js`): low-res pixel WebGL; wave faces shaded by height on the face (dark base, translucent lit band under the crest), a breaking-crest mesh (back, top, throwing lip, barrel ceiling and hollow face as one swept cross-section), a solid rolling whitewater wall mesh per breaking column with spray particles on top, foam field.
 - **Game** (`src/game.js`): avatar pose, cameras, wave choice, paddle-in, pop-up, wipeout rules, turn scoring, HUD.
 
 ## Build
@@ -22,6 +22,7 @@ Edit files in `src/`, then run `python3 build.py` to regenerate `index.html`. `p
 `tests/` holds offline Node checks (`sweep4.js` break timing, `ride_test.js` autopilot ride) and a Playwright driver (`play.js`).
 
 ## Versions
+- **v4**: breaking section rebuilt. The crest and lip are one cross-section swept along the crest: the lip throws forward and falls in an arc onto the flat in front of the wave, leaving an open, dark tube that peels down the reef; whitewater only builds once the lip lands (it used to explode at 1.6x wave height right at the curl); tube time counts while the barrel is still open after the lip lands.
 - **v3**: the ocean fast-forwards after you pick a wave (no long wait); new domed board with no ridge; rider weight shift (body mass sprung over the feet, knees drive onto the rail); bigger sets (10-13 ft) on a deeper reef platform so they still peel; lip throws further for more open barrels; boards plane once the face lifts them, so big waves are catchable.
 - **v2**: paddle stroke fixed (hand pulls nose-to-tail underwater, recovers through the air), new pop-up and crouched stance with the body upright over a laid-over rail; wave-relative steering and a low face-on camera; coordinated-turn carving; solid whitewater wall instead of particle clouds; steeper faces before breaking; bigger sets (8-10 ft).
 - **v1**: first playable.

@@ -217,7 +217,7 @@
           if (H > gammaBreak(slope) * h * (nb ? 0.85 : 1)) {
             this.colAge[i] = 0; this.colHb[i] = H; this.breakT[i] = this.t;
             this.colXi[i] = slope / Math.sqrt(H / L0); // Iribarren number at breaking
-            this.colHw[i] = H;
+            this.colHw[i] = 0; // no whitewater until the lip lands
           }
         } else {
           this.colAge[i] += dt;
@@ -228,8 +228,11 @@
           diss = (H1 - H) / dt;
           Q[i] = H * H * cg * ds;
           const a = this.colAge[i], Hb = this.colHb[i];
-          const wwT = a < 1.2 ? Hb * (1 + 0.6 * sstep(0.2, 1.0, a)) : H * 1.6;
-          this.colHw[i] += (wwT - this.colHw[i]) * Math.min(1, dt / (a < 1.2 ? 0.3 : 2.4));
+          // whitewater: nothing while the lip is in the air, then the impact builds a foam
+          // wall about as high as the wave, which then settles to ~1.3x the bore height
+          const tImp = Math.sqrt(2 * 0.9 * Hb / g);
+          const wwT = a < tImp * 1.5 ? 0 : a < 2.6 ? Hb * 0.9 : H * 1.3;
+          this.colHw[i] += (wwT - this.colHw[i]) * Math.min(1, dt / (a < 2.6 ? 0.35 : 2.4));
           if (h > 2.6 * H) this.colHw[i] *= (1 - dt / 3);
         }
         this.colH[i] = H;
