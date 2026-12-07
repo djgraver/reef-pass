@@ -143,7 +143,7 @@
       this.H0 = H0;
       const n = NCOL;
       this.colZ = new Float32Array(n); this.colQ = new Float32Array(n);
-      this.colH = new Float32Array(n); this.colHw = new Float32Array(n);
+      this.colH = new Float32Array(n); this.colHw = new Float32Array(n); this.colTi = new Float32Array(n).fill(0.9);
       this.colAge = new Float32Array(n).fill(-1); this.colXi = new Float32Array(n);
       this.colDiss = new Float32Array(n); this.colHb = new Float32Array(n);
       this.colDx = new Float32Array(n); this.colDz = new Float32Array(n).fill(1);
@@ -218,21 +218,25 @@
             this.colAge[i] = 0; this.colHb[i] = H; this.breakT[i] = this.t;
             this.colXi[i] = slope / Math.sqrt(H / L0); // Iribarren number at breaking
             this.colHw[i] = 0; // no whitewater until the lip lands
+            this.colTi[i] = tImpOf(H, this.colXi[i]);
           }
         } else {
           this.colAge[i] += dt;
-          const target = 0.5 * h;
+          const a = this.colAge[i], Hb = this.colHb[i], ti = this.colTi[i];
+          const ph = a / ti;
           const H1 = H;
-          if (H > target) H -= (H - target) * Math.min(1, dt / 1.0);
+          // while the barrel is open the wave keeps its height (the energy goes into the
+          // throwing lip, not into foam); once the tube collapses the bore decays to ~0.5h
+          if (ph < TUBE_PH) { const tg = Math.max(0.5 * h, 0.9 * Hb); if (H > tg) H -= (H - tg) * Math.min(1, dt / 4.0); }
+          else { const target = 0.5 * h; if (H > target) H -= (H - target) * Math.min(1, dt / 1.4); }
           if (h > 2.6 * H) H -= H * dt / 2.5; // bore loses its footing in deep water
           diss = (H1 - H) / dt;
           Q[i] = H * H * cg * ds;
-          const a = this.colAge[i], Hb = this.colHb[i];
-          // whitewater: nothing while the lip is in the air, then the impact builds a foam
-          // wall about as high as the wave, which then settles to ~1.3x the bore height
-          const tImp = Math.sqrt(2 * 0.9 * Hb / g);
-          const wwT = a < tImp * 1.5 ? 0 : a < 2.6 ? Hb * 0.9 : H * 1.3;
-          this.colHw[i] += (wwT - this.colHw[i]) * Math.min(1, dt / (a < 2.6 ? 0.35 : 2.4));
+          // whitewater: the tube is hollow while it is open (the foamball inside is only
+          // spray); as it collapses the falling curtain turns into a rolling foam wall
+          // about as high as the wave, which then settles to ~1.3x the bore height
+          const wwT = ph < TUBE_PH - 0.3 ? 0 : ph < COLL_PH + 4 ? Hb * 0.95 : H * 1.3;
+          this.colHw[i] += (wwT - this.colHw[i]) * Math.min(1, dt / (ph < COLL_PH + 4 ? 0.5 : 4.0));
           if (h > 2.6 * H) this.colHw[i] *= (1 - dt / 3);
         }
         this.colH[i] = H;
@@ -256,12 +260,20 @@
   // Shape of one crest along its propagation direction. d>0 = ahead (front face).
   // Hermite-power family f(u)=(1-u)^n(1+n u): round crest, smooth trough,
   // larger n = steeper, more concave upper face (pitching wave).
-  function profileParams(H, L, r, age, Hw) {
+  // breaking timeline of one column, in units of tImp (time for the lip to fall):
+  // 0 pitch .. 1 lip lands .. TUBE_PH tube still open .. COLL_PH tube has collapsed
+  const TUBE_PH = 4.6, COLL_PH = 6.4;
+  function tImpOf(Hb, xi) {
+    const plunge = clamp((xi - 0.2) / 0.6, 0.3, 1);
+    return Math.sqrt(2 * 0.9 * Math.max(0.3, Hb) / 9.81) * (0.9 + 0.3 * plunge);
+  }
+  function profileParams(H, L, r, age, Hw, ti) {
     // r = H / (gamma*h): 1 at breaking.  A swell is a smooth, symmetric-ish hump.  As it
     // shoals it stands up: the back shortens and the FRONT becomes concave, steepest
     // just under the crest and curving out gently into the trough (the surfable face),
-    // about two wave heights wide.  The overhang/vertical part at the very top is drawn
-    // by the breaking-crest mesh, not by this heightfield.
+    // about two wave heights wide.  Near breaking and all the while the barrel is open
+    // the face becomes oval: it curves up from the flat trough and stands near vertical
+    // at the top, where the breaking-crest mesh carries it on over into the ceiling.
     const s = sstep(0.40, 1.0, r);
     const wb = 0.24 * L * (1 - 0.35 * s);
     // continuous through the break: a breaking column finishes standing up (s -> 1)
@@ -270,21 +282,31 @@
     let wf = Math.max(2.0 * H, wb * (1 - 0.8 * sEff));
     let cc = sstep(0.35, 0.9, sEff); // how concave the face is (0 = swell hump)
     let p = 2.6;
-    if (age >= 0) {
-      // after the lip has gone the face relaxes; the foam bore in front takes over
-      const k = sstep(1.2, 3.0, age);
-      wf = lerp(wf, 1.4 * H + 0.6, k); p = lerp(2.6, 1.8, k);
+    const coll = age < 0 ? 0 : sstep(TUBE_PH - 0.4, COLL_PH, age / (ti || 0.9));
+    let ov = 0.6 * sstep(0.55, 1.0, sEff) * (1 - coll);
+    // standing up into an oval: the face narrows to ~1.6 wave heights as it goes hollow
+    wf = lerp(wf, Math.max(1.6 * H, 0.9 * wf * (1 - 0.35 * 1)), ov / 0.6 * 0.8);
+    if (coll > 0) {
+      // the tube has gone: the face relaxes; the foam bore in front takes over
+      wf = lerp(wf, 1.4 * H + 0.6, coll); p = lerp(2.6, 1.8, coll);
     }
-    return { wb, wf, n, nb, cc, p };
+    return { wb, wf, n, nb, cc, p, ov };
   }
-  function shape(d, H, wb, wf, n, nb, cc, pc) {
+  function shape(d, H, wb, wf, n, nb, cc, pc, ov) {
     if (d <= 0) { const u = -d / wb; if (u >= 1) return 0; const m = nb || 2; return H * Math.pow(1 - u, m) * (1 + m * u); }
     const u = d / wf; if (u >= 1) return 0;
     const hump = Math.pow(1 - u, n) * (1 + n * u);
     if (!cc) return H * hump;
     // concave face with a rounded crest (no kink where it meets the back)
-    const e = 0.07, us = Math.min(1, (Math.sqrt(u * u + e * e) - e) / (Math.sqrt(1 + e * e) - e));
-    const conc = Math.pow(1 - us, pc || 2.2);
+    const e = 0.07 - 0.045 * Math.min(1, (ov || 0) / 0.6), us = Math.min(1, (Math.sqrt(u * u + e * e) - e) / (Math.sqrt(1 + e * e) - e));
+    let conc = Math.pow(1 - us, pc || 2.2);
+    if (ov) {
+      // quarter ellipse: flat at the trough, standing up toward the top (capped short of
+      // vertical so the heightfield and the rider's slope stay finite)
+      const E0 = 0.03, ue = E0 + (1 - E0) * us, k = 1 - ue;
+      const ell = (1 - Math.sqrt(Math.max(0, 1 - k * k))) / (1 - Math.sqrt(1 - (1 - E0) * (1 - E0)));
+      conc = lerp(conc, ell, ov);
+    }
     return H * (hump + (conc - hump) * cc);
   }
 
@@ -295,7 +317,7 @@
       this.spawnZ = -660;
       this.nextSpawn = 0;
       this.queue = []; // upcoming wave heights (break height targets)
-      this.setCount = 0; this.inSet = false; this.H_SET = 3.8;
+      this.setCount = 0; this.inSet = false; this.H_SET = 4.5;
       this.rng = mulberry(12345);
       this.planSchedule();
     }
@@ -350,9 +372,9 @@
         // evaluate each neighbouring column's own profile and blend the heights, so the
         // surface is continuous across columns and through each column's break
         const H0c = wv.colH[c0], H1c = wv.colH[c0 + 1];
-        const p0 = profileParams(H0c, L, wv.colR[c0], wv.colAge[c0], wv.colHw[c0]);
-        const p1 = profileParams(H1c, wv.colL[c0 + 1], wv.colR[c0 + 1], wv.colAge[c0 + 1], wv.colHw[c0 + 1]);
-        const e = shape(d, H0c, p0.wb, p0.wf, p0.n, p0.nb, p0.cc, p0.p) * (1 - t) + shape(d, H1c, p1.wb, p1.wf, p1.n, p1.nb, p1.cc, p1.p) * t;
+        const p0 = profileParams(H0c, L, wv.colR[c0], wv.colAge[c0], wv.colHw[c0], wv.colTi[c0]);
+        const p1 = profileParams(H1c, wv.colL[c0 + 1], wv.colR[c0 + 1], wv.colAge[c0 + 1], wv.colHw[c0 + 1], wv.colTi[c0 + 1]);
+        const e = shape(d, H0c, p0.wb, p0.wf, p0.n, p0.nb, p0.cc, p0.p, p0.ov) * (1 - t) + shape(d, H1c, p1.wb, p1.wf, p1.n, p1.nb, p1.cc, p1.p, p1.ov) * t;
         const H = H0c + (H1c - H0c) * t;
         const age = t < 0.5 ? wv.colAge[c0] : wv.colAge[c0 + 1];
         const r = wv.colR[c0] + (wv.colR[c0 + 1] - wv.colR[c0]) * t;
@@ -521,7 +543,7 @@
 
   root.SurfPhys = {
     g, T_SWELL, L0, C_DEEP, cOf, cgOf, depth, depthRaw, celerity, REEF, reefEdgeZ, beachZ,
-    Wave, Ocean, Surfer, SP, profileParams, shape, COLX0, NCOL, setBreakGain, clamp, lerp, sstep, mulberry,
+    Wave, Ocean, Surfer, SP, profileParams, shape, tImpOf, TUBE_PH, COLL_PH, COLX0, NCOL, setBreakGain, clamp, lerp, sstep, mulberry,
     grid: { GX0, GZ0, GW, GH, GD, depthGrid },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

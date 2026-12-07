@@ -381,13 +381,13 @@
     if (surfer.state === 'ride' && bw) {
       r.t += dt; r.maxSpeed = Math.max(r.maxSpeed, surfer.speed); r.maxG = Math.max(r.maxG, surfer.gn / 9.81); r.dist += surfer.speed * dt;
       const u = bw.d / bw.wf;
-      const p = S.profileParams(bw.H, bw.wave.colL[bw.col], bw.r, bw.age, bw.Hw);
-      const tImp = Math.sqrt(2 * 0.9 * Math.max(0.3, bw.wave.colHb[bw.col]) / 9.81) * 1.05;
+      const p = S.profileParams(bw.H, bw.wave.colL[bw.col], bw.r, bw.age, bw.Hw, bw.wave.colTi[bw.col]);
+      const tImp = bw.wave.colTi[bw.col], tTube = tImp * S.TUBE_PH;
       if (bw.age >= 0) {
         // once a section has broken, only the face under the lip is rideable: up on the
         // breaking crest (or behind it) the lip takes you with it
-        if (u < 0.28 && bw.d > -0.5 * bw.wb && bw.age < tImp * 3) wipeout(bw.age < tImp ? 'Went over the falls' : 'Sucked over with the lip');
-        else if (bw.age < tImp * 2.2 && u > 0.15 && bw.d < bw.wf + 0.8) { r.tube += dt; G.inTube = true; }
+        if (u < 0.28 && bw.d > -0.5 * bw.wb && bw.age < tTube) wipeout(bw.age < tImp ? 'Went over the falls' : 'Sucked over with the lip');
+        else if (bw.age < tTube && u > 0.15 && bw.d < bw.wf + 0.8) { r.tube += dt; G.inTube = true; }
         else if (bw.age >= tImp && bw.d > -1.2 && bw.d < p.wf + 1.0) {
           if (bw.Hw > 0.9) wipeout(G.inTube ? 'Closed out in the barrel' : 'Swallowed by the whitewater');
           else { // small foam: survivable, but it shoves and destabilises
@@ -447,7 +447,7 @@
   const PP = {}; Object.keys(P).forEach(k => PP[k] = new V3()); // prone pose (for pop-up blend)
   let animT = 0;
   const boardM = new THREE.Matrix4();
-  const RIDER_S = 0.9; // rider ~1.6 m tall: the old 1.75 m rider looked too big against the wave
+  const RIDER_S = 0.84; // rider ~1.5 m tall: Dan keeps asking for the wave to look bigger next to the surfer
   const riderScaleM = new THREE.Matrix4().makeScale(RIDER_S, RIDER_S, RIDER_S);
   // Standing surf stance in the board frame.  comp = knee bend (0 tall .. 1 deep crouch),
   // tilt = upper-body tilt about the board's long axis relative to the deck (the body stays

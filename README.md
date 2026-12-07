@@ -1,4 +1,4 @@
-# Reef Pass (v6)
+# Reef Pass (v7)
 
 A physics-first surfing game in the browser. A left-hand reef pass off a small island: pick a wave from the set, get planked into position, paddle in, and carve to the channel.
 
@@ -22,6 +22,7 @@ Edit files in `src/`, then run `python3 build.py` to regenerate `index.html`. `p
 `tests/` holds offline Node checks (`sweep4.js` break timing, `ride_test.js` autopilot ride) and a Playwright driver (`play.js`).
 
 ## Versions
+- **v7**: the face carries on up into the lip as an oval (about 58° just under the lip, narrowing to ~1.6 wave heights wide as it goes hollow) instead of bending where it pitches; the lip fades in as the face steepens; the barrel stays open about twice as long (to 4.6x the lip-fall time) and the wave keeps its height while the tube is open, so the tube runs a long way down the line; as it collapses, a tall rolling whitewater wall of tumbling foam clumps swallows it and keeps rolling for several seconds; sets ~18% bigger and the rider ~7% smaller.
 - **v6**: the wave face keeps a curved, concave profile through and after the break instead of standing up into a vertical wall: steep just under the lip, easing to a gentle slope at the bottom; the lip throws about 1.3 wave heights forward for an oval barrel that is wider than it is tall; tube interior shades gradually from the face into the dark ceiling; the face catches the sky where it flattens and darkens where it stands up, so the curve reads on screen; no step in the water where breaking meets unbroken sections. New closed-loop key playtest (`keys=2`).
 - **v5**: water surface continuous across reef columns and through each column's break (fixes the rider popping up near the curl); only the face under the lip is rideable once a section breaks; rider 10% smaller and sets ~12% bigger; crouch into turns; board built from a real 6'0" x 19.25" x 2 7/16" thruster spec with three fins; rounder curling lip with an oval barrel mouth, low landing spray, foamball in the tube, whitewater builds later behind the barrel; fine rail spray.
 - **v4**: breaking section rebuilt. The crest and lip are one cross-section swept along the crest: the lip throws forward and falls in an arc onto the flat in front of the wave, leaving an open, dark tube that peels down the reef; whitewater only builds once the lip lands (it used to explode at 1.6x wave height right at the curl); tube time counts while the barrel is still open after the lip lands.
