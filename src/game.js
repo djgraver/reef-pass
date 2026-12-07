@@ -18,18 +18,24 @@
   // Dry-run two reference swells so we know where each column breaks (by size).
   const XT0 = -10, XT1 = 60;
   const breakTable = [];
-  for (const H0 of [0.7, 1.9]) {
+  const BT_H = [0.6, 1.2, 1.8, 2.3, 2.8];
+  for (const H0 of BT_H) {
     const w = new S.Wave(H0, ocean.spawnZ); const zb = new Float32Array(XT1 - XT0 + 1).fill(NaN);
-    for (let t = 0; t < 110; t += 1 / 20) {
-      w.step(1 / 20);
+    for (let t = 0; t < 110; t += 1 / 15) {
+      w.step(1 / 15);
       for (let x = XT0; x <= XT1; x++) { const c = x - S.COLX0; if (isNaN(zb[x - XT0]) && w.colAge[c] >= 0) zb[x - XT0] = w.colZ[c]; }
+      if (w.dead) break;
     }
     breakTable.push({ H0, zb });
   }
+  // last column of the reef that breaks for each reference swell (the channel starts after it)
+  const lastBreak = breakTable.map(bt => { let L = XT0; for (let x = XT0; x <= XT1; x++) if (!isNaN(bt.zb[x - XT0])) L = x; return L; });
+  function btIndex(H0) { let j = 0; while (j < BT_H.length - 2 && H0 > BT_H[j + 1]) j++; return { j, t: clamp((H0 - BT_H[j]) / (BT_H[j + 1] - BT_H[j]), 0, 1.3) }; }
+  function channelX(H0) { const { j, t } = btIndex(H0); return lerp(lastBreak[j], lastBreak[j + 1], t) + 2; }
   function breakZ(x, H0) {
     const i = clamp(Math.round(x) - XT0, 0, XT1 - XT0);
-    const t = clamp((H0 - 0.7) / 1.2, 0, 1);
-    const a = breakTable[0].zb[i], b = breakTable[1].zb[i];
+    const { j, t } = btIndex(H0);
+    const a = breakTable[j].zb[i], b = breakTable[j + 1].zb[i];
     return lerp(isNaN(a) ? b : a, isNaN(b) ? a : b, t);
   }
   // travel time along a column (for ETAs)
@@ -39,34 +45,49 @@
 
   // ---------------------------------------------------------------- avatar meshes
   function boardGeometry() {
-    // 6'2" shortboard: pointed nose, squash tail, thin rails, rocker
-    const L = 1.88, Wd = 0.50, pts = [];
-    const N = 24;
+    // 6'2" shortboard: pointed nose, squash tail, rocker, domed deck, soft rails.
+    // Cross-section ring of K points; plain deck (v1/v2 had a box for a stringer that
+    // stood up as a ridge along the deck).
+    const L = 1.88, Wd = 0.50, N = 28;
     const outline = (u) => { // u 0 tail .. 1 nose, half-width
       const w = Math.sin(Math.PI * Math.pow(u, 0.85)) * 0.5 * Wd * (u > 0.55 ? 1 - Math.pow((u - 0.55) / 0.45, 2.2) * 0.75 : 1);
       return Math.max(u < 0.04 ? 0.15 : 0.01, w + (u < 0.06 ? 0.13 * (1 - u / 0.06) : 0));
     };
     const rocker = (u) => 0.10 * Math.pow(Math.max(0, u - 0.6) / 0.4, 2) + 0.04 * Math.pow(Math.max(0, 0.25 - u) / 0.25, 2);
-    const pos = [], idx = [];
+    // ring: angle a around the section; deck dome on top, flatter bottom, rounded rail
+    const K = 16, ring = [];
+    for (let k = 0; k < K; k++) { const a = k / K * Math.PI * 2; ring.push([Math.cos(a), Math.sin(a)]); }
+    const pos = [], col = [], idx = [];
+    const white = [0.96, 0.94, 0.90], orange = [0.91, 0.38, 0.17], wood = [0.80, 0.66, 0.45];
     for (let i = 0; i <= N; i++) {
-      const u = i / N, z = (u - 0.5) * L, w = outline(u), y = rocker(u), th = 0.055 * Math.sin(Math.PI * clamp(u * 1.05, 0.05, 0.98));
-      pos.push(-w, y + th * 0.5, z, w, y + th * 0.5, z, -w, y - th * 0.5, z, w, y - th * 0.5, z);
+      const u = i / N, z = (u - 0.5) * L, w = outline(u), y0 = rocker(u);
+      const th = 0.06 * Math.sin(Math.PI * clamp(u * 1.05, 0.05, 0.98)) + 0.004;
+      for (let k = 0; k < K; k++) {
+        const [cx, sy] = ring[k];
+        // superellipse-ish: wide flat bottom, domed deck, thin rail
+        const x = Math.sign(cx) * Math.pow(Math.abs(cx), 0.55) * w;
+        const y = sy > 0 ? sy * th * 0.62 * (0.35 + 0.65 * (1 - Math.pow(Math.abs(cx), 4))) : sy * th * 0.38;
+        pos.push(x, y0 + y, z);
+        const c = sy < -0.2 ? orange : white; // white deck, orange bottom (shows at the rails)
+        col.push(c[0], c[1], c[2]);
+      }
     }
-    for (let i = 0; i < N; i++) {
-      const a = i * 4, b = (i + 1) * 4;
-      idx.push(a, b, a + 1, a + 1, b, b + 1); // deck
-      idx.push(a + 2, a + 3, b + 2, a + 3, b + 3, b + 2); // bottom
-      idx.push(a, a + 2, b, b, a + 2, b + 2); // left rail
-      idx.push(a + 1, b + 1, a + 3, a + 3, b + 1, b + 3); // right rail
+    for (let i = 0; i < N; i++) for (let k = 0; k < K; k++) {
+      const a = i * K + k, b = i * K + (k + 1) % K, c = a + K, d = b + K;
+      idx.push(a, c, b, b, c, d);
     }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    // close nose and tail
+    const capT = pos.length / 3; pos.push(0, rocker(0), -L / 2); col.push(...white);
+    const capN = pos.length / 3; pos.push(0, rocker(1), L / 2); col.push(...white);
+    for (let k = 0; k < K; k++) { idx.push(capT, (k + 1) % K, k); idx.push(capN, N * K + k, N * K + (k + 1) % K); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
     return g;
   }
   const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
   const MAT = { skin: lam(0xc8875a), shorts: lam(0xe8602c), vest: lam(0x1b8fc4), hair: lam(0x2a1a10), board: lam(0xf5f1e6), stripe: lam(0xe8602c), dark: lam(0x1a2a33) };
   const avatar = new THREE.Group(); scene.add(avatar);
-  const boardMesh = new THREE.Mesh(boardGeometry(), MAT.board); avatar.add(boardMesh);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.062, 1.5), MAT.stripe); stripe.position.set(0, 0.04, 0.05); boardMesh.add(stripe);
+  const boardMesh = new THREE.Mesh(boardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })); avatar.add(boardMesh);
   const fin = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.11, 0.1), MAT.dark); fin.position.set(0, -0.07, -0.82); boardMesh.add(fin);
   const body = new THREE.Group(); scene.add(body);
   const unitBox = new THREE.BoxGeometry(1, 1, 1); unitBox.translate(0, 0.5, 0);
@@ -134,11 +155,17 @@
   function goWave(w) {
     G.wave = w;
     const zb = breakZ(G.takeX, w.H0);
-    const lead = 11 + 3.5 * w.H0;
+    const lead = 13 + 5 * w.H0;
     surfer.reset(G.takeX, zb - lead); G.spot = { x: G.takeX, z: zb - lead };
     surfer.psi = 0.35; // facing the beach, angled toward the peel
     surfer.state = 'sit';
-    G.mode = 'waiting'; G.ride = { t: 0, turns: [], tube: 0, maxSpeed: 0, maxG: 0, dist: 0, turnAcc: 0, turnStart: null, wave: w, label: waveLabel(w) };
+    const label = waveLabel(w);
+    // fast-forward the ocean so the chosen wave is only a few seconds away when you're
+    // planked into position (no long wait sitting there)
+    const c = G.takeX - S.COLX0;
+    for (let n = 0; n < 1200 && !w.dead && etaAt(G.spot.z) - etaAt(w.colZ[c]) > 7.5; n++) ocean.step(1 / 15);
+    ocean.resampleAll();
+    G.mode = 'waiting'; G.ride = { t: 0, turns: [], tube: 0, maxSpeed: 0, maxG: 0, dist: 0, turnAcc: 0, turnStart: null, wave: w, label };
     flash(`${G.ride.label.set} · ${G.ride.label.ft.toFixed(0)} ft — get ready`, 2.2);
   }
   function flash(t, dur) { G.msg = t; G.msgT = dur || 2; }
@@ -328,7 +355,7 @@
     }
     if (surfer.state === 'popup') {
       const sa = surfer.slope * (surfer.gx * -surfer.fx + surfer.gz * -surfer.fz) / Math.max(0.01, surfer.slope);
-      if (surfer.slope > 1.3 && sa > 0.8) wipeout('Pearled on a late drop');
+      if (surfer.slope > 1.7 && sa > 1.1 && surfer.stateT > 0.15) wipeout('Pearled on a late drop');
     }
     if (surfer.state === 'ride' && bw) {
       r.t += dt; r.maxSpeed = Math.max(r.maxSpeed, surfer.speed); r.maxG = Math.max(r.maxG, surfer.gn / 9.81); r.dist += surfer.speed * dt;
@@ -348,10 +375,10 @@
       if (surfer.bal > 1) wipeout(Math.abs(surfer.lean) > Math.abs(surfer.leanReq) ? 'Buried the rail — too much lean for your speed' : 'Lost your balance');
       G.skidT = surfer.skid > 3.2 ? (G.skidT || 0) + dt : 0;
       if (G.skidT > 0.3) wipeout('Spun out — fins let go');
-      const atChannel = surfer.x > 36;
+      const chanX = channelX(G.wave ? G.wave.H0 : 1.5), atChannel = surfer.x > chanX - 5;
       if (bw.d < -0.3 * bw.wb) { if (r.t < 1.5) wipeout('Fell off the back'); else if (atChannel) endRide('Kicked out into the channel', true); else endRide('Pulled out over the back', false); }
       if (atChannel && r.t > 3 && G.mode === 'ride') { flash('Made the channel!', 1.5); }
-      if (surfer.x > 41 && r.t > 3 && G.mode === 'ride') endRide('Rode it all the way to the channel', true);
+      if (surfer.x > chanX && r.t > 3 && G.mode === 'ride') endRide('Rode it all the way to the channel', true);
       const dep = S.depth(surfer.x, surfer.z);
       const sAlong = (surfer.x - S.REEF.peakX) * Math.cos(65 * Math.PI / 180) + (surfer.z - S.REEF.peakZ) * Math.sin(65 * Math.PI / 180);
       if (r.t > 3 && sAlong > S.REEF.endS - 2 && dep > 3.6 && bw.age < 0) endRide('Kicked out in the channel', true);
@@ -401,7 +428,7 @@
   // tilt = upper-body tilt about the board's long axis relative to the deck (the body stays
   // more upright than a laid-over board: the knees and ankles angle the rail), fwd = weight
   // toward the nose, armSwing = arms leading into / out of a turn, flail = losing balance.
-  function poseStanding(out, comp, tilt, fwd, armSwing, flail) {
+  function poseStanding(out, comp, tilt, fwd, armSwing, flail, sway, kneeDrive) {
     const s = G.stance; // +1 faces +X (toeside = +X)
     const zF = 0.30, zB = -0.38;
     out.ankF.set(0, 0.10, zF); out.ankB.set(0, 0.10, zB);
@@ -430,9 +457,17 @@
         p.x = x * c - y * sn; p.y = y0 + x * sn + y * c;
       }
     }
+    // weight shift: the body mass moves over the feet (fore/aft between the feet,
+    // across between toes and heels, up/down when unweighting); upper body lags more
+    if (sway) {
+      out.hip.x += sway.x; out.hip.y += sway.y; out.hip.z += sway.z;
+      for (const k of ['chest', 'shF', 'shB', 'neck', 'headC', 'haF', 'haB']) { out[k].x += sway.x * 1.35; out[k].y += sway.y; out[k].z += sway.z * 1.25; }
+    }
     out.hipF.copy(out.hip).add(_a.set(0, 0, 0.12)); out.hipB.copy(out.hip).add(_a.set(0, 0, -0.12));
-    ik(out.hipF, out.ankF, 0.46, 0.46, new V3(s * 1, 0.1, 0.35), out.kneeF);
-    ik(out.hipB, out.ankB, 0.46, 0.46, new V3(s * 1, 0.1, 0.05), out.kneeB);
+    // ankle lean: knees drive over the toes (or back over the heels) to set the rail
+    const kd = kneeDrive || 0;
+    ik(out.hipF, out.ankF, 0.46, 0.46, new V3(s * 1 + kd * 1.6, 0.1, 0.35), out.kneeF);
+    ik(out.hipB, out.ankB, 0.46, 0.46, new V3(s * 1 + kd * 1.6, 0.1, 0.05), out.kneeB);
     ik(out.shF, out.haF, 0.29, 0.28, new V3(s * 0.3, -1, 0.4), out.elF);
     ik(out.shB, out.haB, 0.29, 0.28, new V3(s * 0.3, -1, -0.4), out.elB);
   }
@@ -484,8 +519,34 @@
   }
   const tmpPose = {}; Object.keys(P).forEach(k => tmpPose[k] = new V3());
   let smoothComp = 0.3, smoothSwing = 0;
+  // Body mass as a damped spring over the feet, in the board frame (x = rider's right,
+  // y = up, z = toward the nose).  Board accelerations push it around (inertia), the
+  // rail being set pulls the knees and hips toward the new edge before the shoulders
+  // follow, loaded turns sit the weight on the back foot, and pumping bobs it.
+  const sway = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, knee: 0 };
+  let prevV = null;
+  function updateSway(dt) {
+    if (dt <= 0) return;
+    const fx = surfer.fx, fz = surfer.fz, rx = -fz, rz = fx;
+    let aF = 0, aR = 0;
+    if (prevV) { const ax = (surfer.vx - prevV.x) / dt, az = (surfer.vz - prevV.z) / dt; aF = clamp(ax * fx + az * fz, -12, 12); aR = clamp(ax * rx + az * rz, -15, 15); }
+    prevV = { x: surfer.vx, z: surfer.vz };
+    const gl = surfer.gn / 9.81, s = G.stance;
+    // targets
+    const lv = surfer.leanV || 0; // rolling onto a rail: knees and hips lead
+    const tx = clamp(-aR * 0.006 + lv * 0.05 + Math.sin(surfer.lean) * 0.06, -0.16, 0.16);
+    const tz = clamp(-aF * 0.012 - Math.max(0, gl - 1) * 0.07 - (surfer.drive ? 0.04 : 0) + (surfer.slope > 0.5 && Math.abs(surfer.lean) < 0.3 ? 0.04 : 0), -0.16, 0.12);
+    const ty = clamp(-(gl - 1) * 0.06 + Math.sin(animT * 9) * clamp(Math.abs(lv) * 0.05, 0, 0.04), -0.12, 0.08);
+    const w = 7.5, z = 0.45, k = w * w, c = 2 * z * w;
+    sway.vx += (k * (tx - sway.x) - c * sway.vx) * dt; sway.x += sway.vx * dt;
+    sway.vz += (k * (tz - sway.z) - c * sway.vz) * dt; sway.z += sway.vz * dt;
+    sway.vy += (k * (ty - sway.y) - c * sway.vy) * dt; sway.y += sway.vy * dt;
+    // knee drive toward the edge being loaded (relative to the toe side)
+    sway.knee += (clamp((Math.sin(surfer.lean) * 0.8 + lv * 0.25) * s, -1, 1) * 0.6 * s - sway.knee) * Math.min(1, dt * 8);
+  }
   function updateAvatar(dt) {
     animT += dt;
+    if (surfer.state !== 'ride') { prevV = null; sway.x = sway.y = sway.z = sway.vx = sway.vy = sway.vz = 0; }
     const W = G.wipe;
     const ns = new V3(-surfer.gx || 0, 1, -surfer.gz || 0).normalize();
     let f = new V3(surfer.fx, 0, surfer.fz); f.addScaledVector(ns, -f.dot(ns)).normalize();
@@ -539,7 +600,8 @@
       // (the knees angle the board), plus any balance error the rider is fighting
       const extra = clamp(surfer.leanReq - surfer.lean, -0.4, 0.4);
       const tilt = surfer.lean * 0.55 + extra * 0.6;
-      poseStanding(P, smoothComp, tilt, 0, smoothSwing * G.stance, flail);
+      updateSway(dt);
+      poseStanding(P, smoothComp, tilt, 0, smoothSwing * G.stance, flail, sway, sway.knee);
     }
     applyPose(P);
     body.visible = true;
@@ -768,5 +830,5 @@
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  window.__G = G; window.__surfer = surfer; window.__ocean = ocean; window.__rend = rend; window.__goWave = goWave; window.__incoming = incomingWaves; window.__keys = keys; window.__start = start;
+  window.__G = G; window.__avatar = avatar; window.__surfer = surfer; window.__ocean = ocean; window.__rend = rend; window.__goWave = goWave; window.__incoming = incomingWaves; window.__keys = keys; window.__start = start;
 })();

@@ -1,4 +1,4 @@
-# Reef Pass (v2)
+# Reef Pass (v3)
 
 A physics-first surfing game in the browser. A left-hand reef pass off a small island: pick a wave from the set, get planked into position, paddle in, and carve to the channel.
 
@@ -22,5 +22,6 @@ Edit files in `src/`, then run `python3 build.py` to regenerate `index.html`. `p
 `tests/` holds offline Node checks (`sweep4.js` break timing, `ride_test.js` autopilot ride) and a Playwright driver (`play.js`).
 
 ## Versions
+- **v3**: the ocean fast-forwards after you pick a wave (no long wait); new domed board with no ridge; rider weight shift (body mass sprung over the feet, knees drive onto the rail); bigger sets (10-13 ft) on a deeper reef platform so they still peel; lip throws further for more open barrels; boards plane once the face lifts them, so big waves are catchable.
 - **v2**: paddle stroke fixed (hand pulls nose-to-tail underwater, recovers through the air), new pop-up and crouched stance with the body upright over a laid-over rail; wave-relative steering and a low face-on camera; coordinated-turn carving; solid whitewater wall instead of particle clouds; steeper faces before breaking; bigger sets (8-10 ft).
 - **v1**: first playable.

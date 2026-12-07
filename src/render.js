@@ -515,28 +515,28 @@
             continue;
           }
           const xi = w.colXi[c], Hb = w.colHb[c];
-          const plunge = clamp((xi - 0.3) / 0.8, 0.15, 1); // Iribarren -> plunging intensity
+          const plunge = clamp((xi - 0.2) / 0.6, 0.3, 1); // Iribarren -> plunging intensity
           // ---- lip curtain
           const tImp = Math.sqrt(2 * 0.9 * Hb / 9.81) * (0.9 + 0.3 * plunge); // time for the lip to fall
-          if (age < tImp + 0.35 && Hb > 0.5) {
+          if (age < tImp + 0.55 && Hb > 0.5) {
             const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw);
-            const vj = cc * (0.18 + 0.32 * plunge); // jet speed relative to the crest
+            const vj = cc * (0.30 + 0.42 * plunge); // jet speed relative to the crest
             const ta = Math.min(age, tImp);
             const tipD = vj * ta * 1.0 + 0.15;
             const top = Math.max(H, Hb * 0.95);
             const tipY = top - 0.5 * 9.81 * ta * ta * 0.85;
-            const fade = age < tImp ? 1 : 1 - (age - tImp) / 0.35;
+            const fade = age < tImp ? 1 : 1 - (age - tImp) / 0.55;
             const growIn = clamp(age / 0.08, 0, 1);
             for (let s = 0; s < LS; s++) {
               const u = s / (LS - 1);
               // curtain path: rises slightly over the crest then arcs down to the tip
               const dd = -0.25 + (tipD + 0.25) * u;
-              const yy = top + 0.18 * Hb * Math.sin(u * Math.PI) * (1 - u) + (tipY - top) * u * u;
+              const yy = top + 0.26 * Hb * Math.sin(u * Math.PI) * (1 - u) + (tipY - top) * u * u;
               const k = i * LS + s;
               lp[k * 3] = x + nx * dd; lp[k * 3 + 1] = Math.max(yy, -0.2); lp[k * 3 + 2] = zc + nz * dd;
               la[k] = fade * growIn;
               // normal ~ perpendicular to the curtain in the d-y plane
-              const ty = (tipY - top) * 2 * u + 0.18 * Hb * Math.PI * Math.cos(u * Math.PI) * (1 - u), td = tipD + 0.25;
+              const ty = (tipY - top) * 2 * u + 0.26 * Hb * Math.PI * Math.cos(u * Math.PI) * (1 - u), td = tipD + 0.25;
               const l = Math.hypot(ty, td) || 1;
               ln[k * 3] = nx * (-ty / l); ln[k * 3 + 1] = td / l; ln[k * 3 + 2] = nz * (-ty / l);
             }

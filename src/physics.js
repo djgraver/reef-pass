@@ -48,10 +48,10 @@
     peakX: 0, peakZ: -40,
     edgeAngle: 65,    // reef edge right of the peak, degrees from the swell crest
     endS: 70,         // along-edge length of the reef before it drops into the channel
-    platform: 4.8,    // reef platform depth in front of the breaking ledge
+    platform: 6.0,    // reef platform depth in front of the breaking ledge
     platZ: -110,      // offshore edge of the platform (parallel to the swell)
     shelf: 14,        // island shelf depth
-    hr: 1.5, slope: 0.1, chan: 4.8,
+    hr: 1.5, slope: 0.1, chan: 6.0,
   };
   const EA = REEF.edgeAngle * Math.PI / 180;
   const EDGE_TX = Math.cos(EA), EDGE_TZ = Math.sin(EA); // unit vector along the reef edge
@@ -282,7 +282,7 @@
       this.spawnZ = -660;
       this.nextSpawn = 0;
       this.queue = []; // upcoming wave heights (break height targets)
-      this.setCount = 0; this.inSet = false; this.H_SET = 2.8;
+      this.setCount = 0; this.inSet = false; this.H_SET = 3.4;
       this.rng = mulberry(12345);
       this.planSchedule();
     }
@@ -419,7 +419,9 @@
         this.psi += (input.steer || 0) * 1.2 * dt;
       } else if (st === 'paddle' || st === 'popup') {
         const thrust = st === 'paddle' && this.paddling ? SP.paddle : 0;
-        const df = -(SP.proneQ * vf * Math.abs(vf) + SP.proneL * vf) + thrust;
+        // once the face tilts the board starts to plane: much less drag than flat-water paddling
+        const plane = 1 - 0.65 * Math.min(1, this.slope * 2.5);
+        const df = -(SP.proneQ * plane * vf * Math.abs(vf) + SP.proneL * plane * vf) + thrust;
         const dlat = -3.0 * vs;
         ax += df * fx + dlat * rx; az += df * fz + dlat * rz;
         // steer while prone (dragging a hand / shifting)
