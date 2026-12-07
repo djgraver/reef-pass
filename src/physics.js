@@ -227,7 +227,8 @@
           const H1 = H;
           // while the barrel is open the wave keeps its height (the energy goes into the
           // throwing lip, not into foam); once the tube collapses the bore decays to ~0.5h
-          if (ph < TUBE_PH) { const tg = Math.max(0.5 * h, 0.9 * Hb); if (H > tg) H -= (H - tg) * Math.min(1, dt / 4.0); }
+          if (ph < TUBE_PH) { const tg = Math.min(Math.max(0.5 * h, 0.9 * Hb), 1.3 * h); if (H > tg) H -= (H - tg) * Math.min(1, dt / 4.0); }
+          else if (ph < COLL_PH) { const tg = Math.min(Math.max(0.5 * h, Hb * (0.9 - 0.35 * sstep(TUBE_PH, COLL_PH, ph))), 1.0 * h); if (H > tg) H -= (H - tg) * Math.min(1, dt / 2.0); }
           else { const target = 0.5 * h; if (H > target) H -= (H - target) * Math.min(1, dt / 1.4); }
           if (h > 2.6 * H) H -= H * dt / 2.5; // bore loses its footing in deep water
           diss = (H1 - H) / dt;
@@ -235,8 +236,8 @@
           // whitewater: the tube is hollow while it is open (the foamball inside is only
           // spray); as it collapses the falling curtain turns into a rolling foam wall
           // about as high as the wave, which then settles to ~1.3x the bore height
-          const wwT = ph < TUBE_PH - 0.3 ? 0 : ph < COLL_PH + 4 ? Hb * 0.95 : H * 1.3;
-          this.colHw[i] += (wwT - this.colHw[i]) * Math.min(1, dt / (ph < COLL_PH + 4 ? 0.5 : 4.0));
+          const wwT = ph < TUBE_PH - 0.3 ? 0 : ph < COLL_PH ? Math.max(0.95 * H, 0.6 * Hb) : H * 1.3;
+          this.colHw[i] += (wwT - this.colHw[i]) * Math.min(1, dt / (ph < COLL_PH ? 0.5 : 4.0));
           if (h > 2.6 * H) this.colHw[i] *= (1 - dt / 3);
         }
         this.colH[i] = H;
@@ -262,7 +263,7 @@
   // larger n = steeper, more concave upper face (pitching wave).
   // breaking timeline of one column, in units of tImp (time for the lip to fall):
   // 0 pitch .. 1 lip lands .. TUBE_PH tube still open .. COLL_PH tube has collapsed
-  const TUBE_PH = 4.6, COLL_PH = 6.4;
+  const TUBE_PH = 4.6, COLL_PH = 13.0; // open tube until TUBE_PH; then the barrel keeps rolling over its own whitewater (foam-filled) until COLL_PH
   function tImpOf(Hb, xi) {
     const plunge = clamp((xi - 0.2) / 0.6, 0.3, 1);
     return Math.sqrt(2 * 0.9 * Math.max(0.3, Hb) / 9.81) * (0.9 + 0.3 * plunge);

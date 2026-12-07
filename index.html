@@ -79,7 +79,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <p>A column breaks when its height passes about 0.8-1.0 x the depth (steeper reef = higher index). The Iribarren number at that moment decides how hard the lip throws. The angled ledge makes the break peel toward the channel at about 7 m/s for roughly 11 s.</p>
   <h3>How the board works</h3>
   <p>Gravity pulls you down the moving face. Fins resist sideways slip, so the board carves on its rail. You balance over the rail, so the turn radius is what your lean can hold at your speed (R = v&sup2; / g tan&theta;): slow turns are tight, fast turns are long arcs, and the rail can't bite tighter than its own curve. Lay it over harder than the fins can hold and the tail slides (spray, lost speed, spin-out).</p>
-  <p>The arrows say where you want to go on the screen, and the camera rides along with the wave. Your rider rolls onto whichever rail turns the board that way, with the lag of a real body. Holding <kbd>→</kbd> trims down the line at the angle that keeps you in the wave; add <kbd>↓</kbd> to drop to the bottom, then <kbd>↑</kbd> to drive back up the face.</p>
+  <p>The arrows say where you want to go on the screen, and the camera rides along with the wave. Your rider rolls onto whichever rail turns the board that way, with the lag of a real body. Holding <kbd>→</kbd> (or <kbd>←</kbd>) trims down the line at the angle that keeps you in the wave.</p>
+  <p><kbd>↑</kbd> / <kbd>↓</kbd> carve: you roll onto the rail that turns the board up (or down) the face and keep turning for as long as you hold it, all the way round into a re-entry or cutback. Let go and hold <kbd>→</kbd> to come back to trim. Climbing costs speed, so turn up off a fast bottom turn.</p>
   <h3>Keys</h3>
   <p><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> where to go on screen (paddling: angle the takeoff) · hold <kbd>Space</kbd> drive (knees bent: more grip, tighter rail, speed out of loaded turns; while paddling: paddle hard / pop up) · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
 </div>
@@ -96,7 +97,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <button id="startBtn">Paddle out</button>
 </div></div>
 <div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⤓</button></div></div>
-<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v7</div><div id="stats"></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v8</div><div id="stats"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 // ============================================================================
@@ -328,7 +329,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           const H1 = H;
           // while the barrel is open the wave keeps its height (the energy goes into the
           // throwing lip, not into foam); once the tube collapses the bore decays to ~0.5h
-          if (ph < TUBE_PH) { const tg = Math.max(0.5 * h, 0.9 * Hb); if (H > tg) H -= (H - tg) * Math.min(1, dt / 4.0); }
+          if (ph < TUBE_PH) { const tg = Math.min(Math.max(0.5 * h, 0.9 * Hb), 1.3 * h); if (H > tg) H -= (H - tg) * Math.min(1, dt / 4.0); }
+          else if (ph < COLL_PH) { const tg = Math.min(Math.max(0.5 * h, Hb * (0.9 - 0.35 * sstep(TUBE_PH, COLL_PH, ph))), 1.0 * h); if (H > tg) H -= (H - tg) * Math.min(1, dt / 2.0); }
           else { const target = 0.5 * h; if (H > target) H -= (H - target) * Math.min(1, dt / 1.4); }
           if (h > 2.6 * H) H -= H * dt / 2.5; // bore loses its footing in deep water
           diss = (H1 - H) / dt;
@@ -336,8 +338,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           // whitewater: the tube is hollow while it is open (the foamball inside is only
           // spray); as it collapses the falling curtain turns into a rolling foam wall
           // about as high as the wave, which then settles to ~1.3x the bore height
-          const wwT = ph < TUBE_PH - 0.3 ? 0 : ph < COLL_PH + 4 ? Hb * 0.95 : H * 1.3;
-          this.colHw[i] += (wwT - this.colHw[i]) * Math.min(1, dt / (ph < COLL_PH + 4 ? 0.5 : 4.0));
+          const wwT = ph < TUBE_PH - 0.3 ? 0 : ph < COLL_PH ? Math.max(0.95 * H, 0.6 * Hb) : H * 1.3;
+          this.colHw[i] += (wwT - this.colHw[i]) * Math.min(1, dt / (ph < COLL_PH ? 0.5 : 4.0));
           if (h > 2.6 * H) this.colHw[i] *= (1 - dt / 3);
         }
         this.colH[i] = H;
@@ -363,7 +365,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   // larger n = steeper, more concave upper face (pitching wave).
   // breaking timeline of one column, in units of tImp (time for the lip to fall):
   // 0 pitch .. 1 lip lands .. TUBE_PH tube still open .. COLL_PH tube has collapsed
-  const TUBE_PH = 4.6, COLL_PH = 6.4;
+  const TUBE_PH = 4.6, COLL_PH = 13.0; // open tube until TUBE_PH; then the barrel keeps rolling over its own whitewater (foam-filled) until COLL_PH
   function tImpOf(Hb, xi) {
     const plunge = clamp((xi - 0.2) / 0.6, 0.3, 1);
     return Math.sqrt(2 * 0.9 * Math.max(0.3, Hb) / 9.81) * (0.9 + 0.3 * plunge);
@@ -1042,7 +1044,12 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             float tipF = smoothstep(0.82, 1.0, vT) * (0.6 + 0.4 * vnoise(vW.xz * 4.0 + uTime * 2.0));
             c = mix(c, vec3(0.93, 0.97, 0.98), tipF);
             // inside the tube: in the lip's shadow, dark blue-green, lit only through the lip
-            c = mix(c, mix(vec3(0.02, 0.15, 0.22), vec3(0.06, 0.40, 0.38), lip * back), vIn * 0.8);
+            // the ceiling (vT > 0) is the lip seen from below: thin, so light comes through it
+            // (green-blue, brighter toward the tip); the back wall deep in the tube is darker
+            vec3 ceil = mix(vec3(0.08, 0.42, 0.48), vec3(0.24, 0.78, 0.70), smoothstep(0.15, 1.0, vT) * (0.6 + 0.4 * back));
+            ceil *= 0.9 + 0.2 * vnoise(vec2(vW.x * 0.9 + vW.z * 0.9, vT * 5.0 - uTime * 2.5)); // light rippling through the lip
+            vec3 wall = vec3(0.04, 0.25, 0.33);
+            c = mix(c, mix(wall, ceil, smoothstep(0.0, 0.25, vT)), vIn * 0.75);
             if (vA < 0.999 && vA < bayer4(gl_FragCoord.xy)) discard;
             float dist = length(uCam - vW); c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
             gl_FragColor = vec4(posterize(c, 14.0), 1.0); }`,
@@ -1200,19 +1207,23 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           // ---- the breaking crest (see buildLip)
           const tImp = w.colTi[c], TUBE = S.TUBE_PH, COLL = S.COLL_PH; // time for the lip to fall; tube open until TUBE, gone by COLL
           const ph = age / tImp; // 0 = starts to pitch, 1 = lip lands, >1 barrel closing
-          let dLand = 0;
+          let dLand = 0, lipW = 0, lipY = 0;
           if (ph < COLL && Hb > 0.6) {
             const prof = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c]);
             const sh = (d) => S.shape(d, H, prof.wb, prof.wf, prof.n, prof.nb, prof.cc, prof.p, prof.ov);
-            const Hv = Math.max(H, Hb * (1 - 0.5 * sstep(TUBE - 0.6, COLL, ph))); // crest feeding the lip
+            // funnel: the barrel is biggest at the curl and narrows slowly down the whitewater behind it
+            const fun = 1 - 0.4 * sstep(TUBE - 1.5, COLL, ph);
+            const Hv = Math.max(H, Hb * fun); // crest feeding the lip
+            const shoal = sstep(0.12, 0.35, S.depth(x, zc) / Math.max(0.5, Hv)); // fades out where the bore runs up into shallow water
             const q = Math.pow(clamp(ph, 0, 1), 1.4); // slow start: the mouth of the barrel opens as an oval, not a cut
             // barrel width: the lip lands on the lower face / trough, ~3/4 of the way across the face
-            const W = clamp(0.78 * prof.wf - 0.15 * Hb, 0.7 * Hb, 1.7 * Hb) * (0.85 + 0.2 * plunge);
-            const settle = sstep(TUBE, COLL - 0.2, ph);   // barrel collapses into the bore
-            const dT = 0.06 * Hb + 0.12 * Hb * q, yT = Hv * (1 + 0.05 * q) * (1 - 0.5 * settle);
+            // a heavy reef wave throws its lip right out past the bottom of the face
+            const W = clamp(1.05 * prof.wf - 0.1 * Hb, 1.0 * Hb, 2.2 * Hb) * (0.85 + 0.25 * plunge) * fun;
+            const settle = 0.5 * sstep(COLL - 1.2, COLL, ph); // the barrel holds over the whitewater, then sinks into the bore at the end
+            const dT = 0.06 * Hb + 0.14 * Hb * q, yT = Hv * (1 + 0.10 * q) * (1 - 0.5 * settle);
             const dTip = dT + W * Math.pow(q, 0.7), yTip = Math.max(Math.max(0, sh(dT + W * Math.pow(q, 0.7))) + 0.02, yT * (1 - Math.pow(q, 1.35)));
             const hook = 0.35 * q * q; // the falling curtain hooks back under itself just before it lands
-            dLand = dT + W;
+            dLand = dT + W; lipW = W; lipY = yT;
             const th0 = Hb * (0.10 + 0.16 * q), th1 = 0.05 + 0.04 * Hb;
             const db = -prof.wb * 0.10, yb = sh(db);
             const d0 = Math.max(dT + 0.3, prof.wf * 0.7), y0 = sh(d0);
@@ -1222,7 +1233,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             const put = (q2, dd, yy, tt, ink) => {
               const k = k0 + q2;
               lp[k * 3] = x + nx * dd; lp[k * 3 + 1] = yy; lp[k * 3 + 2] = zc + nz * dd;
-              la[k] = sstep(0.04, 0.3, ph) * (1 - sstep(COLL - 0.7, COLL, ph)); // the first pinch of the lip is just the steepening face this.lipIn[k] = ink || 0; this.lipT[k] = tt; this.lipY[k] = clamp(yy / Math.max(0.5, Hv), 0, 1.2);
+              la[k] = sstep(0.04, 0.3, ph) * (1 - sstep(COLL - 0.7, COLL, ph)) * shoal; // first pinch of the lip = just the steepening face
+              this.lipIn[k] = ink || 0; this.lipT[k] = tt; this.lipY[k] = clamp(yy / Math.max(0.5, Hv), 0, 1.2);
             };
             // outer surface: back root -> top -> outside of the lip -> tip
             const LM = this.LM;
@@ -1295,9 +1307,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           if (Hw > 0.12) {
             const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c]);
             const grow = clamp((age - tImp * (S.TUBE_PH - 0.4)) / (tImp * 1.3), 0, 1); // swallows the barrel as it collapses
-            const top = Math.min(Hw * 1.05, Hb * 0.95) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
-            const dc = Math.max(p.wf * 0.25 + 0.1, dLand > 0 ? dLand - 0.3 : 0);
-            const Rf = clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow), Rb = 1.2 + 2.4 * Hw;
+            const under = lipW > 0 && ph < S.COLL_PH - 0.8; // the foam rolls inside the barrel, spilling out of its mouth
+            const top = (under ? Math.min(Hw, 0.6 * lipY) : Math.min(Hw * 1.05, Hb * 0.95)) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
+            const dc = under ? dLand - 0.5 * lipW : Math.max(p.wf * 0.25 + 0.1, dLand > 0 ? dLand - 0.3 : 0);
+            const Rf = under ? 0.5 * lipW + 0.3 + 0.4 * grow : clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow);
+            const Rb = under ? 0.55 * lipW : 1.2 + 2.4 * Hw;
             const wc = S.shape(0, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p, p.ov);
             for (let q = 0; q < FS; q++) {
               const th = Math.PI * q / (FS - 1);
@@ -1319,8 +1333,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             // tumbling clumps: big foam balls thrown up and forward off the roll as the
             // barrel collapses; they ride along with the wave and fall onto the front
             if (grow > 0.05 && age < tImp * (S.COLL_PH + 4.5) && rnd() < (grow < 1 ? 0.6 : 0.3) * lod * dt * 30) {
-              const dd = dc + (rnd() - 0.5) * Rf * 1.4;
-              this.spawn(x + rnd() - 0.5, top * (0.55 + rnd() * 0.4), zc + nz * dd,
+              const dd = under ? dLand + rnd() * 0.8 : dc + (rnd() - 0.5) * Rf * 1.4;
+              this.spawn(x + rnd() - 0.5, top * (under ? 0.1 + rnd() * 0.5 : 0.55 + rnd() * 0.4), zc + nz * dd,
                 nx * cc * (1.0 + rnd() * 0.15), 1.0 + rnd() * 2.2 * Math.sqrt(Hw), nz * cc * (1.0 + rnd() * 0.15),
                 0.5 + rnd() * 0.45 * Math.min(2.5, Hw), 0.9 + rnd() * 0.9, 0.05, 1, 0.85 + rnd() * 0.15, 0.15);
             }
@@ -1706,6 +1720,27 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     }
     return { x, z };
   }
+  // Up / Down while riding = carve: roll onto the rail that turns the board up (or down)
+  // the face and KEEP turning for as long as the key is held: past straight-up into a
+  // re-entry / cutback, past straight-down into a full roundhouse.  No heading limit; the
+  // physics decides the radius (lean, speed, grip) and how much speed the climb costs.
+  const carveSt = { key: 0, sign: 0 };
+  function carveInput() {
+    if (window.__carveInput) return window.__carveInput();
+    const bw = surfer.info.wave;
+    if (surfer.state !== 'ride' || !bw) { carveSt.key = 0; return 0; }
+    const up = !!(keys['arrowup'] || keys['w']), dn = !!(keys['arrowdown'] || keys['s']);
+    const key = up && !dn ? 1 : dn && !up ? -1 : 0;
+    if (!key) { carveSt.key = 0; return 0; }
+    if (key !== carveSt.key) {
+      // latch the rail that turns toward up (-n) or down (+n) the face, from the heading now
+      const tx = -bw.dx * key, tz = -bw.dz * key, rx = -surfer.fz, rz = surfer.fx;
+      const side = tx * rx + tz * rz, fwd = tx * surfer.fx + tz * surfer.fz;
+      carveSt.sign = Math.abs(side) > 0.05 || fwd > 0 ? (Math.sign(side) || 1) : (carveSt.sign || 1);
+      carveSt.key = key;
+    }
+    return carveSt.sign * (driveInput() ? 1 : 0.85);
+  }
   function driveInput() { return window.__driveInput ? window.__driveInput() : !!(keys[' '] || keys['shift']); }
   function proneSteer(dir) {
     if (!dir) return 0;
@@ -1740,7 +1775,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     for (let i = 0; i < sub; i++) {
       const dir = dirInput();
       let input;
-      if (surfer.state === 'ride') input = { dir, drive: driveInput() };
+      if (surfer.state === 'ride') { const cv = carveInput(); input = cv ? { steer: cv, drive: driveInput() } : { dir, drive: driveInput() }; }
       else input = { steer: proneSteer(dir) };
       if (surfer.state === 'paddle') {
         surfer.paddling = true;

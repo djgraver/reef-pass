@@ -390,7 +390,12 @@
             float tipF = smoothstep(0.82, 1.0, vT) * (0.6 + 0.4 * vnoise(vW.xz * 4.0 + uTime * 2.0));
             c = mix(c, vec3(0.93, 0.97, 0.98), tipF);
             // inside the tube: in the lip's shadow, dark blue-green, lit only through the lip
-            c = mix(c, mix(vec3(0.02, 0.15, 0.22), vec3(0.06, 0.40, 0.38), lip * back), vIn * 0.8);
+            // the ceiling (vT > 0) is the lip seen from below: thin, so light comes through it
+            // (green-blue, brighter toward the tip); the back wall deep in the tube is darker
+            vec3 ceil = mix(vec3(0.08, 0.42, 0.48), vec3(0.24, 0.78, 0.70), smoothstep(0.15, 1.0, vT) * (0.6 + 0.4 * back));
+            ceil *= 0.9 + 0.2 * vnoise(vec2(vW.x * 0.9 + vW.z * 0.9, vT * 5.0 - uTime * 2.5)); // light rippling through the lip
+            vec3 wall = vec3(0.04, 0.25, 0.33);
+            c = mix(c, mix(wall, ceil, smoothstep(0.0, 0.25, vT)), vIn * 0.75);
             if (vA < 0.999 && vA < bayer4(gl_FragCoord.xy)) discard;
             float dist = length(uCam - vW); c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
             gl_FragColor = vec4(posterize(c, 14.0), 1.0); }`,
@@ -548,19 +553,23 @@
           // ---- the breaking crest (see buildLip)
           const tImp = w.colTi[c], TUBE = S.TUBE_PH, COLL = S.COLL_PH; // time for the lip to fall; tube open until TUBE, gone by COLL
           const ph = age / tImp; // 0 = starts to pitch, 1 = lip lands, >1 barrel closing
-          let dLand = 0;
+          let dLand = 0, lipW = 0, lipY = 0;
           if (ph < COLL && Hb > 0.6) {
             const prof = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c]);
             const sh = (d) => S.shape(d, H, prof.wb, prof.wf, prof.n, prof.nb, prof.cc, prof.p, prof.ov);
-            const Hv = Math.max(H, Hb * (1 - 0.5 * sstep(TUBE - 0.6, COLL, ph))); // crest feeding the lip
+            // funnel: the barrel is biggest at the curl and narrows slowly down the whitewater behind it
+            const fun = 1 - 0.4 * sstep(TUBE - 1.5, COLL, ph);
+            const Hv = Math.max(H, Hb * fun); // crest feeding the lip
+            const shoal = sstep(0.12, 0.35, S.depth(x, zc) / Math.max(0.5, Hv)); // fades out where the bore runs up into shallow water
             const q = Math.pow(clamp(ph, 0, 1), 1.4); // slow start: the mouth of the barrel opens as an oval, not a cut
             // barrel width: the lip lands on the lower face / trough, ~3/4 of the way across the face
-            const W = clamp(0.78 * prof.wf - 0.15 * Hb, 0.7 * Hb, 1.7 * Hb) * (0.85 + 0.2 * plunge);
-            const settle = sstep(TUBE, COLL - 0.2, ph);   // barrel collapses into the bore
-            const dT = 0.06 * Hb + 0.12 * Hb * q, yT = Hv * (1 + 0.05 * q) * (1 - 0.5 * settle);
+            // a heavy reef wave throws its lip right out past the bottom of the face
+            const W = clamp(1.05 * prof.wf - 0.1 * Hb, 1.0 * Hb, 2.2 * Hb) * (0.85 + 0.25 * plunge) * fun;
+            const settle = 0.5 * sstep(COLL - 1.2, COLL, ph); // the barrel holds over the whitewater, then sinks into the bore at the end
+            const dT = 0.06 * Hb + 0.14 * Hb * q, yT = Hv * (1 + 0.10 * q) * (1 - 0.5 * settle);
             const dTip = dT + W * Math.pow(q, 0.7), yTip = Math.max(Math.max(0, sh(dT + W * Math.pow(q, 0.7))) + 0.02, yT * (1 - Math.pow(q, 1.35)));
             const hook = 0.35 * q * q; // the falling curtain hooks back under itself just before it lands
-            dLand = dT + W;
+            dLand = dT + W; lipW = W; lipY = yT;
             const th0 = Hb * (0.10 + 0.16 * q), th1 = 0.05 + 0.04 * Hb;
             const db = -prof.wb * 0.10, yb = sh(db);
             const d0 = Math.max(dT + 0.3, prof.wf * 0.7), y0 = sh(d0);
@@ -570,7 +579,8 @@
             const put = (q2, dd, yy, tt, ink) => {
               const k = k0 + q2;
               lp[k * 3] = x + nx * dd; lp[k * 3 + 1] = yy; lp[k * 3 + 2] = zc + nz * dd;
-              la[k] = sstep(0.04, 0.3, ph) * (1 - sstep(COLL - 0.7, COLL, ph)); // the first pinch of the lip is just the steepening face this.lipIn[k] = ink || 0; this.lipT[k] = tt; this.lipY[k] = clamp(yy / Math.max(0.5, Hv), 0, 1.2);
+              la[k] = sstep(0.04, 0.3, ph) * (1 - sstep(COLL - 0.7, COLL, ph)) * shoal; // first pinch of the lip = just the steepening face
+              this.lipIn[k] = ink || 0; this.lipT[k] = tt; this.lipY[k] = clamp(yy / Math.max(0.5, Hv), 0, 1.2);
             };
             // outer surface: back root -> top -> outside of the lip -> tip
             const LM = this.LM;
@@ -643,9 +653,11 @@
           if (Hw > 0.12) {
             const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c]);
             const grow = clamp((age - tImp * (S.TUBE_PH - 0.4)) / (tImp * 1.3), 0, 1); // swallows the barrel as it collapses
-            const top = Math.min(Hw * 1.05, Hb * 0.95) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
-            const dc = Math.max(p.wf * 0.25 + 0.1, dLand > 0 ? dLand - 0.3 : 0);
-            const Rf = clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow), Rb = 1.2 + 2.4 * Hw;
+            const under = lipW > 0 && ph < S.COLL_PH - 0.8; // the foam rolls inside the barrel, spilling out of its mouth
+            const top = (under ? Math.min(Hw, 0.6 * lipY) : Math.min(Hw * 1.05, Hb * 0.95)) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
+            const dc = under ? dLand - 0.5 * lipW : Math.max(p.wf * 0.25 + 0.1, dLand > 0 ? dLand - 0.3 : 0);
+            const Rf = under ? 0.5 * lipW + 0.3 + 0.4 * grow : clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow);
+            const Rb = under ? 0.55 * lipW : 1.2 + 2.4 * Hw;
             const wc = S.shape(0, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p, p.ov);
             for (let q = 0; q < FS; q++) {
               const th = Math.PI * q / (FS - 1);
@@ -667,8 +679,8 @@
             // tumbling clumps: big foam balls thrown up and forward off the roll as the
             // barrel collapses; they ride along with the wave and fall onto the front
             if (grow > 0.05 && age < tImp * (S.COLL_PH + 4.5) && rnd() < (grow < 1 ? 0.6 : 0.3) * lod * dt * 30) {
-              const dd = dc + (rnd() - 0.5) * Rf * 1.4;
-              this.spawn(x + rnd() - 0.5, top * (0.55 + rnd() * 0.4), zc + nz * dd,
+              const dd = under ? dLand + rnd() * 0.8 : dc + (rnd() - 0.5) * Rf * 1.4;
+              this.spawn(x + rnd() - 0.5, top * (under ? 0.1 + rnd() * 0.5 : 0.55 + rnd() * 0.4), zc + nz * dd,
                 nx * cc * (1.0 + rnd() * 0.15), 1.0 + rnd() * 2.2 * Math.sqrt(Hw), nz * cc * (1.0 + rnd() * 0.15),
                 0.5 + rnd() * 0.45 * Math.min(2.5, Hw), 0.9 + rnd() * 0.9, 0.05, 1, 0.85 + rnd() * 0.15, 0.15);
             }

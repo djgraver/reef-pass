@@ -26,6 +26,9 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
     const K=window.__keys; window.__apActive=true;
     // autopilot: picks a heading on the face (speed-matched angle plus a correction toward
     // a target height on the face) and feeds it through the same camera-free heading input
+    if(o.keys==='3'){ // turn test: trim right, then hold UP (turn up the face), then hold LEFT
+      window.__apActive=false; const K=window.__keys; setInterval(()=>{ const G=window.__G; if(G.mode!=='ride'){K['arrowright']=K['arrowup']=K['arrowleft']=false; return;} const t=G.ride.t;
+        K['arrowdown']=t>=1.2&&t<1.7; K['arrowup']=t>=1.7&&t<2.5; K['arrowright']=!(K['arrowdown']||K['arrowup']); },30); return; }
     if(o.keys==='2'){ // closed-loop human-ish: hold right; watch where you are on the face and the curl
       window.__apActive=false; const K=window.__keys; setInterval(()=>{ const G=window.__G; if(G.mode!=='ride'){K['arrowright']=K['arrowup']=K['arrowdown']=K[' ']=false; return;}
         const bw=window.__surfer.info.wave; K['arrowright']=true; if(!bw) return; const u=bw.d/bw.wf; // 0 crest .. 1 trough
@@ -48,6 +51,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
   let si=0; const t0=Date.now(); let lastMode='';
   while(Date.now()-t0 < +(opts.timeout||150000)){
     const st=await page.evaluate(()=>({m:window.__G.mode, rt:window.__G.ride?window.__G.ride.t:0, perf:window.__perf, msg:window.__G.msg, x:window.__surfer.x, v:window.__surfer.speed, st:window.__surfer.state, pt:window.__surfer.stateT}));
+    if(opts.trace && st.m==='ride'){ const rc=await page.evaluate(()=>{ const s=window.__surfer, bw=s.info.wave; if(!bw) return null; const ang=Math.atan2(s.fx*bw.dz - s.fz*bw.dx, s.fx*bw.dx+s.fz*bw.dz)*57.3; return {ang, u:bw.d/bw.wf, v:s.speed, lean:s.lean*57.3, st:s.state}; }); if(rc) console.log('t',st.rt.toFixed(2),'heading-vs-shore',rc.ang.toFixed(0),'u',rc.u.toFixed(2),'v',rc.v.toFixed(1),'lean',rc.lean.toFixed(0)); }
     if(opts.race && st.m==='ride'){ const rc=await page.evaluate(()=>{const w=window.__G.wave; let bx=-99; for(let x=-10;x<70;x++){const c=x-SurfPhys.COLX0; if(w.colAge[c]>=0 && w.colAge[c]<3) bx=Math.max(bx,x);} const s=window.__surfer; return {bx, x:s.x, v:s.speed, d:s.info.wave&&s.info.wave.d/s.info.wave.wf};}); console.log('race t',st.rt.toFixed(1),'rider x',rc.x.toFixed(1),'break x',rc.bx,'v',rc.v.toFixed(1),'u',rc.d&&rc.d.toFixed(2)); }
     if(st.m!==lastMode){ console.log('mode',st.m,'rt',st.rt.toFixed(2),'x',st.x.toFixed(1),'msg',st.msg, JSON.stringify(st.perf)); lastMode=st.m; }
     if(si<shots.length){

@@ -310,6 +310,27 @@
     }
     return { x, z };
   }
+  // Up / Down while riding = carve: roll onto the rail that turns the board up (or down)
+  // the face and KEEP turning for as long as the key is held: past straight-up into a
+  // re-entry / cutback, past straight-down into a full roundhouse.  No heading limit; the
+  // physics decides the radius (lean, speed, grip) and how much speed the climb costs.
+  const carveSt = { key: 0, sign: 0 };
+  function carveInput() {
+    if (window.__carveInput) return window.__carveInput();
+    const bw = surfer.info.wave;
+    if (surfer.state !== 'ride' || !bw) { carveSt.key = 0; return 0; }
+    const up = !!(keys['arrowup'] || keys['w']), dn = !!(keys['arrowdown'] || keys['s']);
+    const key = up && !dn ? 1 : dn && !up ? -1 : 0;
+    if (!key) { carveSt.key = 0; return 0; }
+    if (key !== carveSt.key) {
+      // latch the rail that turns toward up (-n) or down (+n) the face, from the heading now
+      const tx = -bw.dx * key, tz = -bw.dz * key, rx = -surfer.fz, rz = surfer.fx;
+      const side = tx * rx + tz * rz, fwd = tx * surfer.fx + tz * surfer.fz;
+      carveSt.sign = Math.abs(side) > 0.05 || fwd > 0 ? (Math.sign(side) || 1) : (carveSt.sign || 1);
+      carveSt.key = key;
+    }
+    return carveSt.sign * (driveInput() ? 1 : 0.85);
+  }
   function driveInput() { return window.__driveInput ? window.__driveInput() : !!(keys[' '] || keys['shift']); }
   function proneSteer(dir) {
     if (!dir) return 0;
@@ -344,7 +365,7 @@
     for (let i = 0; i < sub; i++) {
       const dir = dirInput();
       let input;
-      if (surfer.state === 'ride') input = { dir, drive: driveInput() };
+      if (surfer.state === 'ride') { const cv = carveInput(); input = cv ? { steer: cv, drive: driveInput() } : { dir, drive: driveInput() }; }
       else input = { steer: proneSteer(dir) };
       if (surfer.state === 'paddle') {
         surfer.paddling = true;
