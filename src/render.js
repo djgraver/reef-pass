@@ -75,8 +75,8 @@
       // bright translucent band under the crest where the light comes through the water
       float steep = 1.0 - n.y;
       float back = 0.45 + 0.55 * max(0.0, dot(-uSun, v));
-      float faceK = smoothstep(0.03, 0.22, steep) * (1.0 - smoothstep(60.0, 140.0, dist) * 0.6);
-      vec3 faceC = mix(vec3(0.02, 0.19, 0.31), vec3(0.04, 0.38, 0.50), smoothstep(0.05, 0.55, vFace));
+      float faceK = smoothstep(0.03, 0.40, steep) * (1.0 - smoothstep(60.0, 140.0, dist) * 0.6);
+      vec3 faceC = mix(vec3(0.03, 0.23, 0.35), vec3(0.04, 0.38, 0.50), smoothstep(0.05, 0.55, vFace));
       faceC = mix(faceC, vec3(0.13, 0.66, 0.64), smoothstep(0.45, 0.92, vFace) * (0.45 + 0.55 * back));
       base = mix(base, faceC, faceK * 0.95);
       base = mix(base, vec3(0.30, 0.86, 0.70), clamp(vThin * 1.3, 0.0, 1.0) * back * 0.7);
@@ -92,6 +92,11 @@
       float fres = pow(1.0 - max(0.0, dot(n, v)), 5.0);
       vec3 c = base * diff;
       c = mix(c, uSky, fres * 0.75 * (1.0 - smoothstep(0.05, 0.3, steep) * 0.7));
+      // the concave face catches the sky where it flattens out into the trough and goes
+      // dark where it stands up: a smooth gradient that shows the curve of the face
+      float upK = clamp(n.y, 0.0, 1.0);
+      c = mix(c, uSky * 0.9, faceK * upK * upK * 0.38);
+      c *= 1.0 - faceK * (1.0 - upK) * 0.18;
       vec3 h = normalize(uSun + v);
       // sun glitter: sparkles on ripples, not a mirror blob
       float sp = pow(max(0.0, dot(n, h)), 60.0);
@@ -460,9 +465,9 @@
           const diss = w.colDiss[c];
           for (; j < NZ && zRows[j] <= zB; j++) {
             const d = (zRows[j] - zc) * nz;
-            let e = S.shape(d, H, p.wb, p.wf, p.n, p.nb);
+            let e = S.shape(d, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p);
             // under the breaking-crest mesh: tuck the heightfield's crest inside it
-            if (broken && age < tCrest && d > -p.wb * 0.10 && d < p.wf * 0.45) e *= 0.9;
+            if (broken && age < tCrest) e *= 1 - 0.1 * sstep(0, 0.3, age) * (1 - sstep(tCrest * 0.75, tCrest, age)) * sstep(-p.wb * 0.2, -p.wb * 0.05, d) * (1 - sstep(p.wf * 0.5, p.wf * 0.75, d)); // smooth in time and space: no steps between columns
             const k = j * NX + i;
             eta[k] += e;
             if (H > 0.3) face[k] = Math.max(face[k], d > 0 ? e / H : 0.75 * e / H);
@@ -546,23 +551,26 @@
           let dLand = 0;
           if (ph < 3.4 && Hb > 0.6) {
             const prof = S.profileParams(H, w.colL[c], w.colR[c], age, Hw);
-            const sh = (d) => S.shape(d, H, prof.wb, prof.wf, prof.n, prof.nb);
+            const sh = (d) => S.shape(d, H, prof.wb, prof.wf, prof.n, prof.nb, prof.cc, prof.p);
             const Hv = Math.max(H, Hb * (1 - 0.55 * sstep(1.6, 3.2, ph))); // crest feeding the lip
             const q = Math.pow(clamp(ph, 0, 1), 1.4); // slow start: the mouth of the barrel opens as an oval, not a cut
-            const W = Hb * (0.62 + 0.45 * plunge); // barrel width: throw distance of the lip
+            // barrel width: the lip lands on the lower face / trough, ~3/4 of the way across the face
+            const W = clamp(0.78 * prof.wf - 0.15 * Hb, 0.7 * Hb, 1.7 * Hb) * (0.85 + 0.2 * plunge);
             const settle = sstep(2.1, 3.3, ph);   // barrel collapses into the bore
             const dT = 0.06 * Hb + 0.12 * Hb * q, yT = Hv * (1 + 0.05 * q) * (1 - 0.5 * settle);
-            const dTip = dT + W * Math.pow(q, 0.7), yTip = Math.max(0.02, yT * (1 - Math.pow(q, 1.35)));
+            const dTip = dT + W * Math.pow(q, 0.7), yTip = Math.max(Math.max(0, sh(dT + W * Math.pow(q, 0.7))) + 0.02, yT * (1 - Math.pow(q, 1.35)));
             const hook = 0.35 * q * q; // the falling curtain hooks back under itself just before it lands
             dLand = dT + W;
             const th0 = Hb * (0.10 + 0.16 * q), th1 = 0.05 + 0.04 * Hb;
             const db = -prof.wb * 0.10, yb = sh(db);
-            const d0 = Math.max(dT + 0.15, prof.wf * 0.45), y0 = sh(d0);
+            const d0 = Math.max(dT + 0.3, prof.wf * 0.7), y0 = sh(d0);
+            // face point at a given height (the face is monotonic: invert by bisection)
+            const faceAt = (yy) => { let a = 0, b = d0; for (let it = 0; it < 18; it++) { const m = (a + b) / 2; if (sh(m) > yy) a = m; else b = m; } return (a + b) / 2; };
             const k0 = (FO + i) * LS;
-            const put = (q2, dd, yy, tt) => {
+            const put = (q2, dd, yy, tt, ink) => {
               const k = k0 + q2;
               lp[k * 3] = x + nx * dd; lp[k * 3 + 1] = yy; lp[k * 3 + 2] = zc + nz * dd;
-              la[k] = clamp(age / 0.1, 0, 1) * (1 - sstep(2.8, 3.4, ph)); this.lipIn[k] = q2 >= this.LM ? 1 : 0; this.lipT[k] = tt; this.lipY[k] = clamp(yy / Math.max(0.5, Hv), 0, 1.2);
+              la[k] = clamp(age / 0.1, 0, 1) * (1 - sstep(2.8, 3.4, ph)); this.lipIn[k] = ink || 0; this.lipT[k] = tt; this.lipY[k] = clamp(yy / Math.max(0.5, Hv), 0, 1.2);
             };
             // outer surface: back root -> top -> outside of the lip -> tip
             const LM = this.LM;
@@ -592,15 +600,24 @@
                 const tdd = (dTip - dT) * Math.cos(t * Math.PI / 2) + 1e-3, tdy = -(yT - yTip) * Math.sin(t * Math.PI / 2) + 0.10 * Hb * q * (Math.PI * Math.cos(t * Math.PI) * (1 - t) - Math.sin(t * Math.PI));
                 const l = Math.hypot(tdd, tdy) || 1;
                 dd = ld + (tdy / l) * th; yy = ly - (tdd / l) * th; tt = t;
-              } else { // the face inside the barrel: steep, slightly overhanging near the top
+              } else { // the face inside the barrel: the real (curved, concave) face, curling
+                // forward into the ceiling at the top, which closes the oval
                 const t = u / 0.4; // 0 at root .. 1 under the lip's root
                 const yTopIn = yT - th0;
-                yy = y0 + (yTopIn - y0) * t;
-                dd = d0 + (dT - 0.03 * Hb - d0) * Math.pow(t, 0.6) + 0.10 * Hb * q * Math.sin(t * Math.PI);
+                yy = y0 + (yTopIn - y0) * Math.pow(t, 0.85);
+                const df = faceAt(Math.min(yy, sh(0) * 0.999));
+                const curlK = sstep(0.55, 1.0, t);
+                dd = df + ((dT - 0.02 * Hb) - df) * curlK + 0.14 * Hb * q * Math.sin(Math.PI * curlK) ;
+                yy += 0.02;
                 tt = 0;
               }
               yy = lerp(yy, Math.max(sh(dd), 0) + 0.03, settle * settle);
-              put(LM - 1 + m, dd, Math.max(yy, 0.02), tt);
+              // shade: the ceiling is in the lip's shadow once the lip is thrown; the face
+              // below keeps its normal colour and darkens gradually toward the back of the
+              // tube, so the curve of the oval reads instead of a flat dark slab
+              const cover = sstep(0.15, 0.8, q) * (1 - settle);
+              const ink = u > 0.4 ? cover : cover * 0.8 * Math.pow(sstep(0.15, 1.0, u / 0.4), 1.5);
+              put(LM - 1 + m, dd, Math.max(yy, 0.02), tt, ink);
             }
             // landing: the curtain hits the flat in front of the wave; spray shoots out low
             // and forward, and a churning foamball fills the back of the tube
@@ -629,12 +646,12 @@
             const top = Math.min(Hw, Hb * 0.85) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
             const dc = Math.max(p.wf * 0.25 + 0.1, dLand > 0 ? dLand - 0.3 : 0);
             const Rf = clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow), Rb = 1.2 + 2.4 * Hw;
-            const wc = S.shape(0, H, p.wb, p.wf, p.n, p.nb);
+            const wc = S.shape(0, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p);
             for (let q = 0; q < FS; q++) {
               const th = Math.PI * q / (FS - 1);
               const cs = Math.cos(th), sn = Math.sin(th);
               const dd = dc + (cs > 0 ? Rf : Rb) * cs;
-              const we = S.shape(dd, H, p.wb, p.wf, p.n, p.nb);
+              const we = S.shape(dd, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p);
               // tumbling lumps travel over the roll (front goes down, top goes forward)
               const lump = 0.16 * Hw * (Math.sin(x * 1.3 + th * 3.0 - T * 5.0) * 0.6 + Math.sin(x * 0.55 - th * 2.0 + T * 3.1) * 0.4);
               const prof = cs > 0 ? Math.pow(sn, 0.55) : Math.pow(sn, 1.6);

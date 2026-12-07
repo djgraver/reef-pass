@@ -1,4 +1,4 @@
-# Reef Pass (v5)
+# Reef Pass (v6)
 
 A physics-first surfing game in the browser. A left-hand reef pass off a small island: pick a wave from the set, get planked into position, paddle in, and carve to the channel.
 
@@ -22,6 +22,7 @@ Edit files in `src/`, then run `python3 build.py` to regenerate `index.html`. `p
 `tests/` holds offline Node checks (`sweep4.js` break timing, `ride_test.js` autopilot ride) and a Playwright driver (`play.js`).
 
 ## Versions
+- **v6**: the wave face keeps a curved, concave profile through and after the break instead of standing up into a vertical wall: steep just under the lip, easing to a gentle slope at the bottom; the lip throws about 1.3 wave heights forward for an oval barrel that is wider than it is tall; tube interior shades gradually from the face into the dark ceiling; the face catches the sky where it flattens and darkens where it stands up, so the curve reads on screen; no step in the water where breaking meets unbroken sections. New closed-loop key playtest (`keys=2`).
 - **v5**: water surface continuous across reef columns and through each column's break (fixes the rider popping up near the curl); only the face under the lip is rideable once a section breaks; rider 10% smaller and sets ~12% bigger; crouch into turns; board built from a real 6'0" x 19.25" x 2 7/16" thruster spec with three fins; rounder curling lip with an oval barrel mouth, low landing spray, foamball in the tube, whitewater builds later behind the barrel; fine rail spray.
 - **v4**: breaking section rebuilt. The crest and lip are one cross-section swept along the crest: the lip throws forward and falls in an arc onto the flat in front of the wave, leaving an open, dark tube that peels down the reef; whitewater only builds once the lip lands (it used to explode at 1.6x wave height right at the curl); tube time counts while the barrel is still open after the lip lands.
 - **v3**: the ocean fast-forwards after you pick a wave (no long wait); new domed board with no ridge; rider weight shift (body mass sprung over the feet, knees drive onto the rail); bigger sets (10-13 ft) on a deeper reef platform so they still peel; lip throws further for more open barrels; boards plane once the face lifts them, so big waves are catchable.

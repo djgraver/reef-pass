@@ -257,27 +257,35 @@
   // Hermite-power family f(u)=(1-u)^n(1+n u): round crest, smooth trough,
   // larger n = steeper, more concave upper face (pitching wave).
   function profileParams(H, L, r, age, Hw) {
-    // r = H / (gamma*h): 1 at breaking.  Real shoaling waves stand up in the
-    // last ~1-2 s: crest peaks, back shortens, front becomes steep and concave.
+    // r = H / (gamma*h): 1 at breaking.  A swell is a smooth, symmetric-ish hump.  As it
+    // shoals it stands up: the back shortens and the FRONT becomes concave, steepest
+    // just under the crest and curving out gently into the trough (the surfable face),
+    // about two wave heights wide.  The overhang/vertical part at the very top is drawn
+    // by the breaking-crest mesh, not by this heightfield.
     const s = sstep(0.40, 1.0, r);
     const wb = 0.24 * L * (1 - 0.35 * s);
-    let wf, n, nb;
-    // Continuous through the moment of breaking (the rider must not see a step):
-    // a breaking column first finishes standing up (s -> 1), then relaxes into a bore.
+    // continuous through the break: a breaking column finishes standing up (s -> 1)
     const sEff = age < 0 ? s : lerp(s, 1, sstep(0, 0.3, age));
-    const n0 = 2 + 4.0 * sEff * Math.sqrt(sEff), nb0 = 2 + 1.2 * sEff;
-    const wf0 = Math.max(1.05 * H, wb * (1 - 0.86 * sEff));
-    if (age < 0) { n = n0; nb = nb0; wf = wf0; }
-    else {
-      const k = sstep(0.3, 1.2, age); // pitching face -> bore
-      n = lerp(n0, 3.0, k); nb = lerp(nb0, 2.2, k);
-      wf = Math.max(0.5, lerp(wf0, 0.55 * H + 0.4, k));
+    const n = 2 + 2.0 * sEff, nb = 2 + 1.2 * sEff;
+    let wf = Math.max(2.0 * H, wb * (1 - 0.8 * sEff));
+    let cc = sstep(0.35, 0.9, sEff); // how concave the face is (0 = swell hump)
+    let p = 2.6;
+    if (age >= 0) {
+      // after the lip has gone the face relaxes; the foam bore in front takes over
+      const k = sstep(1.2, 3.0, age);
+      wf = lerp(wf, 1.4 * H + 0.6, k); p = lerp(2.6, 1.8, k);
     }
-    return { wb, wf, n, nb };
+    return { wb, wf, n, nb, cc, p };
   }
-  function shape(d, H, wb, wf, n, nb) {
+  function shape(d, H, wb, wf, n, nb, cc, pc) {
     if (d <= 0) { const u = -d / wb; if (u >= 1) return 0; const m = nb || 2; return H * Math.pow(1 - u, m) * (1 + m * u); }
-    const u = d / wf; if (u >= 1) return 0; return H * Math.pow(1 - u, n) * (1 + n * u);
+    const u = d / wf; if (u >= 1) return 0;
+    const hump = Math.pow(1 - u, n) * (1 + n * u);
+    if (!cc) return H * hump;
+    // concave face with a rounded crest (no kink where it meets the back)
+    const e = 0.07, us = Math.min(1, (Math.sqrt(u * u + e * e) - e) / (Math.sqrt(1 + e * e) - e));
+    const conc = Math.pow(1 - us, pc || 2.2);
+    return H * (hump + (conc - hump) * cc);
   }
 
   // ---------------------------------------------------------------- ocean
@@ -344,7 +352,7 @@
         const H0c = wv.colH[c0], H1c = wv.colH[c0 + 1];
         const p0 = profileParams(H0c, L, wv.colR[c0], wv.colAge[c0], wv.colHw[c0]);
         const p1 = profileParams(H1c, wv.colL[c0 + 1], wv.colR[c0 + 1], wv.colAge[c0 + 1], wv.colHw[c0 + 1]);
-        const e = shape(d, H0c, p0.wb, p0.wf, p0.n, p0.nb) * (1 - t) + shape(d, H1c, p1.wb, p1.wf, p1.n, p1.nb) * t;
+        const e = shape(d, H0c, p0.wb, p0.wf, p0.n, p0.nb, p0.cc, p0.p) * (1 - t) + shape(d, H1c, p1.wb, p1.wf, p1.n, p1.nb, p1.cc, p1.p) * t;
         const H = H0c + (H1c - H0c) * t;
         const age = t < 0.5 ? wv.colAge[c0] : wv.colAge[c0 + 1];
         const r = wv.colR[c0] + (wv.colR[c0 + 1] - wv.colR[c0]) * t;

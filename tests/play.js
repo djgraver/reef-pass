@@ -26,6 +26,10 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
     const K=window.__keys; window.__apActive=true;
     // autopilot: picks a heading on the face (speed-matched angle plus a correction toward
     // a target height on the face) and feeds it through the same camera-free heading input
+    if(o.keys==='2'){ // closed-loop human-ish: hold right; watch where you are on the face and the curl
+      window.__apActive=false; const K=window.__keys; setInterval(()=>{ const G=window.__G; if(G.mode!=='ride'){K['arrowright']=K['arrowup']=K['arrowdown']=K[' ']=false; return;}
+        const bw=window.__surfer.info.wave; K['arrowright']=true; if(!bw) return; const u=bw.d/bw.wf; // 0 crest .. 1 trough
+        K['arrowup']=u>0.55; K['arrowdown']=u<0.22; K[' ']=u>0.3&&u<0.6; },30); return; }
     if(o.keys==='1'){ // drive with real key state: hold right, alternate up/down on the face
       window.__apActive=false; const K=window.__keys; setInterval(()=>{ const G=window.__G; const t=G.ride?G.ride.t:0; if(G.mode!=='ride'){K['arrowright']=K['arrowup']=K['arrowdown']=false; return;} K['arrowright']=true; const ph=(t%2.0)/2.0; K['arrowup']=ph<0.3; K['arrowdown']=ph>=0.5&&ph<0.8; },30); return; }
     window.__dirInput=()=>{
