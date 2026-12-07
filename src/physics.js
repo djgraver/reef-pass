@@ -262,14 +262,16 @@
     const s = sstep(0.40, 1.0, r);
     const wb = 0.24 * L * (1 - 0.35 * s);
     let wf, n, nb;
-    if (age < 0) {
-      n = 2 + 4.0 * s * Math.sqrt(s);
-      nb = 2 + 1.2 * s;
-      wf = Math.max(1.05 * H, wb * (1 - 0.86 * s));
-    } else {
-      const k = sstep(0, 0.9, age); // transition from pitching face to bore
-      n = lerp(5.2, 3.0, k); nb = lerp(3.2, 2.2, k);
-      wf = Math.max(0.5, lerp(1.05 * H, 0.55 * H + 0.4, k));
+    // Continuous through the moment of breaking (the rider must not see a step):
+    // a breaking column first finishes standing up (s -> 1), then relaxes into a bore.
+    const sEff = age < 0 ? s : lerp(s, 1, sstep(0, 0.3, age));
+    const n0 = 2 + 4.0 * sEff * Math.sqrt(sEff), nb0 = 2 + 1.2 * sEff;
+    const wf0 = Math.max(1.05 * H, wb * (1 - 0.86 * sEff));
+    if (age < 0) { n = n0; nb = nb0; wf = wf0; }
+    else {
+      const k = sstep(0.3, 1.2, age); // pitching face -> bore
+      n = lerp(n0, 3.0, k); nb = lerp(nb0, 2.2, k);
+      wf = Math.max(0.5, lerp(wf0, 0.55 * H + 0.4, k));
     }
     return { wb, wf, n, nb };
   }
@@ -285,7 +287,7 @@
       this.spawnZ = -660;
       this.nextSpawn = 0;
       this.queue = []; // upcoming wave heights (break height targets)
-      this.setCount = 0; this.inSet = false; this.H_SET = 3.4;
+      this.setCount = 0; this.inSet = false; this.H_SET = 3.8;
       this.rng = mulberry(12345);
       this.planSchedule();
     }
@@ -337,12 +339,17 @@
         const d = (z - zc) * Math.max(0.3, dzc);
         const L = wv.colL[c0];
         if (d < -0.3 * L || d > 0.3 * L) continue;
-        const H = wv.colH[c0] + (wv.colH[c0 + 1] - wv.colH[c0]) * t;
+        // evaluate each neighbouring column's own profile and blend the heights, so the
+        // surface is continuous across columns and through each column's break
+        const H0c = wv.colH[c0], H1c = wv.colH[c0 + 1];
+        const p0 = profileParams(H0c, L, wv.colR[c0], wv.colAge[c0], wv.colHw[c0]);
+        const p1 = profileParams(H1c, wv.colL[c0 + 1], wv.colR[c0 + 1], wv.colAge[c0 + 1], wv.colHw[c0 + 1]);
+        const e = shape(d, H0c, p0.wb, p0.wf, p0.n, p0.nb) * (1 - t) + shape(d, H1c, p1.wb, p1.wf, p1.n, p1.nb) * t;
+        const H = H0c + (H1c - H0c) * t;
         const age = t < 0.5 ? wv.colAge[c0] : wv.colAge[c0 + 1];
-        const r = wv.colR[c0];
+        const r = wv.colR[c0] + (wv.colR[c0 + 1] - wv.colR[c0]) * t;
         const Hw = wv.colHw[c0] + (wv.colHw[c0 + 1] - wv.colHw[c0]) * t;
-        const p = profileParams(H, L, r, age, Hw);
-        const e = shape(d, H, p.wb, p.wf, p.n, p.nb);
+        const p = { wb: p0.wb + (p1.wb - p0.wb) * t, wf: p0.wf + (p1.wf - p0.wf) * t };
         eta += e;
         const h = wv.colH_d[c0];
         const uw = wv.colC[c0] * e / (h + Math.max(0, e));

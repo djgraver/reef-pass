@@ -548,11 +548,12 @@
             const prof = S.profileParams(H, w.colL[c], w.colR[c], age, Hw);
             const sh = (d) => S.shape(d, H, prof.wb, prof.wf, prof.n, prof.nb);
             const Hv = Math.max(H, Hb * (1 - 0.55 * sstep(1.6, 3.2, ph))); // crest feeding the lip
-            const q = clamp(ph, 0, 1);
+            const q = Math.pow(clamp(ph, 0, 1), 1.4); // slow start: the mouth of the barrel opens as an oval, not a cut
             const W = Hb * (0.62 + 0.45 * plunge); // barrel width: throw distance of the lip
             const settle = sstep(2.1, 3.3, ph);   // barrel collapses into the bore
             const dT = 0.06 * Hb + 0.12 * Hb * q, yT = Hv * (1 + 0.05 * q) * (1 - 0.5 * settle);
-            const dTip = dT + W * Math.pow(q, 0.8), yTip = Math.max(0.02, yT * (1 - q * q));
+            const dTip = dT + W * Math.pow(q, 0.7), yTip = Math.max(0.02, yT * (1 - Math.pow(q, 1.35)));
+            const hook = 0.35 * q * q; // the falling curtain hooks back under itself just before it lands
             dLand = dT + W;
             const th0 = Hb * (0.10 + 0.16 * q), th1 = 0.05 + 0.04 * Hb;
             const db = -prof.wb * 0.10, yb = sh(db);
@@ -572,8 +573,8 @@
                 const t = u / 0.25; dd = db + (dT - db) * t; yy = yb + (yT - yb) * Math.sin(t * Math.PI / 2) + 0.02;
               } else { // over the top and out along the lip: forward first, then curling down
                 const t = (u - 0.25) / 0.75;
-                dd = dT + (dTip - dT) * Math.sin(t * Math.PI / 2);
-                yy = yT + 0.10 * Hb * q * Math.sin(t * Math.PI) * (1 - t) - (yT - yTip) * (1 - Math.cos(t * Math.PI / 2));
+                dd = dT + (dTip - dT) * (Math.sin(t * Math.PI / 2) - hook * Math.pow(t, 3) * 0.5) + 0.18 * Hb * q * Math.sin(t * Math.PI) * 0.4;
+                yy = yT + 0.14 * Hb * q * Math.sin(t * Math.PI * 0.8) * (1 - t) - (yT - yTip) * (1 - Math.cos(t * Math.PI / 2));
               }
               yy = lerp(yy, Math.max(sh(dd), 0) + 0.03, settle * settle);
               put(m, dd, Math.max(yy, 0.02), Math.max(0, (u - 0.25) / 0.75));
@@ -585,8 +586,8 @@
               if (u > 0.4) { // underside of the lip, offset inward by its thickness
                 const t = (u - 0.4) / 0.6;
                 const th = th0 + (th1 - th0) * t;
-                const ld = dT + (dTip - dT) * Math.sin(t * Math.PI / 2);
-                const ly = yT + 0.10 * Hb * q * Math.sin(t * Math.PI) * (1 - t) - (yT - yTip) * (1 - Math.cos(t * Math.PI / 2));
+                const ld = dT + (dTip - dT) * (Math.sin(t * Math.PI / 2) - hook * Math.pow(t, 3) * 0.5) + 0.18 * Hb * q * Math.sin(t * Math.PI) * 0.4;
+                const ly = yT + 0.14 * Hb * q * Math.sin(t * Math.PI * 0.8) * (1 - t) - (yT - yTip) * (1 - Math.cos(t * Math.PI / 2));
                 // inward normal of the arc ~ (-dy/dt, +dd/dt) rotated toward the cavity
                 const tdd = (dTip - dT) * Math.cos(t * Math.PI / 2) + 1e-3, tdy = -(yT - yTip) * Math.sin(t * Math.PI / 2) + 0.10 * Hb * q * (Math.PI * Math.cos(t * Math.PI) * (1 - t) - Math.sin(t * Math.PI));
                 const l = Math.hypot(tdd, tdy) || 1;
@@ -601,23 +602,31 @@
               yy = lerp(yy, Math.max(sh(dd), 0) + 0.03, settle * settle);
               put(LM - 1 + m, dd, Math.max(yy, 0.02), tt);
             }
-            // landing: the lip hits the flat in front of the wave and splashes up
-            if (ph > 0.85 && ph < 1.5) {
-              const nn = (2 + 3 * plunge) * Hb * dt * 30 * lod;
+            // landing: the curtain hits the flat in front of the wave; spray shoots out low
+            // and forward, and a churning foamball fills the back of the tube
+            if (ph > 0.9 && ph < 1.4) {
+              const nn = (1.2 + 1.5 * plunge) * Hb * dt * 30 * lod;
               for (let qq = 0; qq < nn; qq++) {
-                const dd = dLand + (rnd() - 0.5) * 0.8;
-                const up = Math.sqrt(2 * 9.81 * Hb * 0.55) * (0.3 + rnd() * 0.7);
-                this.spawn(x + rnd() - 0.5, 0.15 + rnd() * 0.3, zc + nz * dd, nx * (cc * 0.9 + rnd() * 1.5), up, nz * (cc * 0.9 + rnd() * 1.5),
-                  0.3 + rnd() * 0.35 * Hb, 0.7 + rnd() * 0.8, 0.8, 0, 0.92 + rnd() * 0.08, 1.4);
+                const dd = dLand + (rnd() - 0.3) * 0.6;
+                const up = Math.sqrt(2 * 9.81 * Hb * 0.25) * (0.3 + rnd() * 0.7);
+                this.spawn(x + rnd() - 0.5, 0.1 + rnd() * 0.2, zc + nz * dd, nx * (cc * 1.1 + rnd() * 2.5), up, nz * (cc * 1.1 + rnd() * 2.5),
+                  0.18 + rnd() * 0.2 * Hb, 0.4 + rnd() * 0.4, 0.5, 0, 0.95, 1.2);
               }
-              if (rnd() < 0.4 * lod) this.spawn(x, Hb * (0.4 + rnd() * 0.5), zc + nz * dLand, -nx * 1.2, 1.0 + rnd(), -nz * 1.2, 1.0 + rnd(), 1.4 + rnd(), 1.2, 2, 1.0, 0.6);
+            }
+            if (ph > 1.1 && ph < 2.3 && rnd() < 0.8 * lod) {
+              const nn = 1 + (rnd() < Hb * 0.3 ? 1 : 0);
+              for (let qq = 0; qq < nn; qq++) {
+                const dd = d0 + (dLand - d0) * (0.2 + rnd() * 0.6);
+                this.spawn(x + rnd() - 0.5, rnd() * Hb * 0.35, zc + nz * dd, nx * cc * (0.9 + rnd() * 0.2), 0.3 + rnd() * 0.8, nz * cc * (0.9 + rnd() * 0.2),
+                  0.15 + rnd() * 0.12 * Hb, 0.4 + rnd() * 0.4, 0.3, 1, 0.85 + rnd() * 0.15, 1.0);
+              }
             }
           }
           // ---- rolling whitewater wall
           if (Hw > 0.12) {
             const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw);
-            const grow = clamp((age - tImp * 1.5) / (tImp * 1.1), 0, 1); // builds from the landing point
-            const top = Hw * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
+            const grow = clamp((age - tImp * 1.8) / (tImp * 1.6), 0, 1); // builds from the landing point
+            const top = Math.min(Hw, Hb * 0.85) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
             const dc = Math.max(p.wf * 0.25 + 0.1, dLand > 0 ? dLand - 0.3 : 0);
             const Rf = clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow), Rb = 1.2 + 2.4 * Hw;
             const wc = S.shape(0, H, p.wb, p.wf, p.n, p.nb);

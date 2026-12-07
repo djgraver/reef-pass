@@ -44,31 +44,37 @@
   const etaAt = (z) => etaTab[clamp(Math.round(z - ETA_Z0), 0, etaTab.length - 1)];
 
   // ---------------------------------------------------------------- avatar meshes
+  // 6'0" x 19 1/4" x 2 7/16" thruster shortboard, built from a shaper's spec sheet:
+  // outline widths at the standard stations, nose/tail rocker, foiled thickness,
+  // domed deck, flat-to-vee bottom, down rails, squash tail, pulled-in pointed nose.
+  const IN = 0.0254;
+  const BOARD = { L: 72 * IN };
   function boardGeometry() {
-    // 6'2" shortboard: pointed nose, squash tail, rocker, domed deck, soft rails.
-    // Cross-section ring of K points; plain deck (v1/v2 had a box for a stringer that
-    // stood up as a ridge along the deck).
-    const L = 1.88, Wd = 0.50, N = 28;
-    const outline = (u) => { // u 0 tail .. 1 nose, half-width
-      const w = Math.sin(Math.PI * Math.pow(u, 0.85)) * 0.5 * Wd * (u > 0.55 ? 1 - Math.pow((u - 0.55) / 0.45, 2.2) * 0.75 : 1);
-      return Math.max(u < 0.04 ? 0.15 : 0.01, w + (u < 0.06 ? 0.13 * (1 - u / 0.06) : 0));
-    };
-    const rocker = (u) => 0.10 * Math.pow(Math.max(0, u - 0.6) / 0.4, 2) + 0.04 * Math.pow(Math.max(0, 0.25 - u) / 0.25, 2);
-    // ring: angle a around the section; deck dome on top, flatter bottom, rounded rail
-    const K = 16, ring = [];
-    for (let k = 0; k < K; k++) { const a = k / K * Math.PI * 2; ring.push([Math.cos(a), Math.sin(a)]); }
+    const L = BOARD.L, N = 48, K = 18;
+    // outline: half-width (inches) at distance from the tail (inches)
+    const OUT = [[0, 4.6], [0.6, 5.3], [3, 6.3], [6, 6.75], [12, 7.3], [18, 8.15], [24, 8.85], [30, 9.35], [36, 9.6], [38, 9.62], [42, 9.5],
+      [48, 8.95], [54, 8.0], [60, 5.75], [64, 4.4], [68, 2.6], [70.5, 1.2], [72, 0.0]];
+    const lerpTab = (tab, v) => { for (let i = 1; i < tab.length; i++) if (v <= tab[i][0]) { const [a0, a1] = tab[i - 1], [b0, b1] = tab[i]; const t = (v - a0) / (b0 - a0); const e = t * t * (3 - 2 * t); return a1 + (b1 - a1) * (0.5 * t + 0.5 * e); } return tab[tab.length - 1][1]; };
+    // rocker (inches above the lowest point) and thickness (inches) along the board
+    const ROCK = [[0, 2.2], [6, 1.25], [12, 0.62], [24, 0.08], [32, 0.0], [40, 0.12], [48, 0.55], [56, 1.5], [62, 2.6], [66, 3.5], [69, 4.4], [72, 5.3]];
+    const THK = [[0, 1.05], [6, 1.5], [12, 1.85], [24, 2.3], [34, 2.44], [40, 2.4], [48, 2.15], [56, 1.75], [62, 1.4], [68, 1.05], [72, 0.6]];
     const pos = [], col = [], idx = [];
-    const white = [0.96, 0.94, 0.90], orange = [0.91, 0.38, 0.17], wood = [0.80, 0.66, 0.45];
+    const white = [0.96, 0.95, 0.91], pad = [0.12, 0.13, 0.15], rail = [0.93, 0.90, 0.84], logo = [0.86, 0.32, 0.14];
     for (let i = 0; i <= N; i++) {
-      const u = i / N, z = (u - 0.5) * L, w = outline(u), y0 = rocker(u);
-      const th = 0.06 * Math.sin(Math.PI * clamp(u * 1.05, 0.05, 0.98)) + 0.004;
+      const u = i / N, xi = u * 72, z = (u - 0.5) * L;
+      const w = Math.max(0.004, lerpTab(OUT, xi) * IN), y0 = lerpTab(ROCK, xi) * IN, th = lerpTab(THK, xi) * IN;
       for (let k = 0; k < K; k++) {
-        const [cx, sy] = ring[k];
-        // superellipse-ish: wide flat bottom, domed deck, thin rail
-        const x = Math.sign(cx) * Math.pow(Math.abs(cx), 0.55) * w;
-        const y = sy > 0 ? sy * th * 0.62 * (0.35 + 0.65 * (1 - Math.pow(Math.abs(cx), 4))) : sy * th * 0.38;
-        pos.push(x, y0 + y, z);
-        const c = sy < -0.2 ? orange : white; // white deck, orange bottom (shows at the rails)
+        const a = k / K * Math.PI * 2, cx = Math.cos(a), sy = Math.sin(a);
+        // section: deck domed (thickest at the stringer, ~60% at the rail line), down rail
+        // with a hard edge low on the side, slight single-to-double concave bottom
+        let x, y;
+        if (sy >= 0) { x = Math.sign(cx) * Math.pow(Math.abs(cx), 0.42) * w; y = th * (0.40 + 0.60 * Math.pow(sy, 0.7)) * (1 - 0.45 * Math.pow(Math.abs(x) / w, 3)); }
+        else { x = Math.sign(cx) * Math.pow(Math.abs(cx), 0.25) * w; y = -th * 0.04 * Math.pow(-sy, 0.5) + th * 0.03 * (1 - Math.pow(Math.abs(x) / w, 2)) * (u < 0.7 ? 1 : 0); }
+        y = sy >= 0 ? y : y + th * 0.02;
+        pos.push(x, y0 + y - 0.45 * th, z);
+        let c = sy < -0.05 ? rail : white;
+        if (sy > 0.3 && xi < 15 && xi > 1.5) c = pad; // tail traction pad
+        if (sy > 0.3 && Math.abs(xi - 46) < 2.2 && Math.abs(x) < w * 0.4) c = logo;
         col.push(c[0], c[1], c[2]);
       }
     }
@@ -76,19 +82,34 @@
       const a = i * K + k, b = i * K + (k + 1) % K, c = a + K, d = b + K;
       idx.push(a, c, b, b, c, d);
     }
-    // close nose and tail
-    const capT = pos.length / 3; pos.push(0, rocker(0), -L / 2); col.push(...white);
-    const capN = pos.length / 3; pos.push(0, rocker(1), L / 2); col.push(...white);
-    for (let k = 0; k < K; k++) { idx.push(capT, (k + 1) % K, k); idx.push(capN, N * K + k, N * K + (k + 1) % K); }
+    // tail block cap (squash tail end) and nose tip
+    const capT = pos.length / 3; pos.push(0, lerpTab(ROCK, 0) * IN - 0.2 * IN, -L / 2); col.push(...white);
+    for (let k = 0; k < K; k++) idx.push(capT, (k + 1) % K, k);
+    const capN = pos.length / 3; pos.push(0, lerpTab(ROCK, 72) * IN, L / 2); col.push(...white);
+    for (let k = 0; k < K; k++) idx.push(capN, N * K + k, N * K + (k + 1) % K);
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+    return g;
+  }
+  // thruster fin: swept template, ~4.6" deep, 4.4" base
+  function finGeometry() {
+    const sh = new THREE.Shape();
+    sh.moveTo(0, 0); sh.lineTo(4.4 * IN, 0); sh.quadraticCurveTo(2.2 * IN, -1.6 * IN, 1.2 * IN, -4.6 * IN);
+    sh.quadraticCurveTo(0.2 * IN, -2.4 * IN, 0, 0);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 0.008, bevelEnabled: false }); g.translate(-2.2 * IN, 0, -0.004);
+    g.rotateY(-Math.PI / 2); // base runs along the board, tip swept back
     return g;
   }
   const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
   const MAT = { skin: lam(0xc8875a), shorts: lam(0xe8602c), vest: lam(0x1b8fc4), hair: lam(0x2a1a10), board: lam(0xf5f1e6), stripe: lam(0xe8602c), dark: lam(0x1a2a33) };
   const avatar = new THREE.Group(); scene.add(avatar);
   const boardMesh = new THREE.Mesh(boardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })); avatar.add(boardMesh);
-  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.11, 0.1), MAT.dark); fin.position.set(0, -0.07, -0.82); boardMesh.add(fin);
+  { // thruster set: side fins 11" from the tail, 1.2" in from the rail, toed in; centre fin 3.5" from the tail
+    const fg = finGeometry(), fm = MAT.dark;
+    const zOf = (fromTail) => -BOARD.L / 2 + fromTail * IN;
+    const cen = new THREE.Mesh(fg, fm); cen.position.set(0, -0.012, zOf(4.5)); boardMesh.add(cen);
+    for (const sx of [-1, 1]) { const f = new THREE.Mesh(fg, fm); f.position.set(sx * 6.0 * IN, -0.010, zOf(11)); f.rotation.set(0, sx * 0.05, sx * 0.12); boardMesh.add(f); }
+  }
   const body = new THREE.Group(); scene.add(body);
   const unitBox = new THREE.BoxGeometry(1, 1, 1); unitBox.translate(0, 0.5, 0);
   const limb = (mat) => { const m = new THREE.Mesh(unitBox, mat); body.add(m); return m; };
@@ -363,7 +384,9 @@
       const p = S.profileParams(bw.H, bw.wave.colL[bw.col], bw.r, bw.age, bw.Hw);
       const tImp = Math.sqrt(2 * 0.9 * Math.max(0.3, bw.wave.colHb[bw.col]) / 9.81) * 1.05;
       if (bw.age >= 0) {
-        if (bw.age < 0.35 && u < 0.25 && bw.d > -0.6) wipeout('Went over the falls');
+        // once a section has broken, only the face under the lip is rideable: up on the
+        // breaking crest (or behind it) the lip takes you with it
+        if (u < 0.28 && bw.d > -0.5 * bw.wb && bw.age < tImp * 3) wipeout(bw.age < tImp ? 'Went over the falls' : 'Sucked over with the lip');
         else if (bw.age < tImp * 2.2 && u > 0.15 && bw.d < bw.wf + 0.8) { r.tube += dt; G.inTube = true; }
         else if (bw.age >= tImp && bw.d > -1.2 && bw.d < p.wf + 1.0) {
           if (bw.Hw > 0.9) wipeout(G.inTube ? 'Closed out in the barrel' : 'Swallowed by the whitewater');
@@ -424,13 +447,16 @@
   const PP = {}; Object.keys(P).forEach(k => PP[k] = new V3()); // prone pose (for pop-up blend)
   let animT = 0;
   const boardM = new THREE.Matrix4();
+  const RIDER_S = 0.9; // rider ~1.6 m tall: the old 1.75 m rider looked too big against the wave
+  const riderScaleM = new THREE.Matrix4().makeScale(RIDER_S, RIDER_S, RIDER_S);
   // Standing surf stance in the board frame.  comp = knee bend (0 tall .. 1 deep crouch),
   // tilt = upper-body tilt about the board's long axis relative to the deck (the body stays
   // more upright than a laid-over board: the knees and ankles angle the rail), fwd = weight
   // toward the nose, armSwing = arms leading into / out of a turn, flail = losing balance.
   function poseStanding(out, comp, tilt, fwd, armSwing, flail, sway, kneeDrive) {
     const s = G.stance; // +1 faces +X (toeside = +X)
-    const zF = 0.30, zB = -0.38;
+    // back foot over the side fins (~13 in from the tail), front foot ~22 in ahead (board frame / RIDER_S)
+    const zF = 0.04, zB = -0.62;
     out.ankF.set(0, 0.10, zF); out.ankB.set(0, 0.10, zB);
     out.toeF.set(s * 0.13, 0.08, zF + 0.06); out.toeB.set(s * 0.13, 0.08, zB + 0.02);
     const hipY = 0.93 - comp * 0.40;
@@ -563,18 +589,21 @@
       avatar.matrixAutoUpdate = false; avatar.matrix.copy(bm);
       body.matrixAutoUpdate = false;
       const rm = new THREE.Matrix4().makeRotationAxis(rgt, W.rspin * Math.min(W.t, 1.2)).setPosition(W.rp);
-      body.matrix.copy(rm.multiply(new THREE.Matrix4().makeTranslation(0, -0.6, 0)));
+      body.matrix.copy(rm.multiply(new THREE.Matrix4().makeTranslation(0, -0.6, 0))).multiply(riderScaleM);
       body.visible = W.t < 2.6;
       poseStanding(P, 0.4, 0, 0, 0, 1);
       applyPose(P);
       return;
     }
     avatar.matrixAutoUpdate = false; avatar.matrix.copy(boardM);
-    body.matrixAutoUpdate = false; body.matrix.copy(boardM);
+    body.matrixAutoUpdate = false; body.matrix.copy(boardM).multiply(riderScaleM);
     // compression from g-load, arm swing from yaw
     const gl = surfer.gn / 9.81;
     const crouch = surfer.drive ? 0.26 : 0;
-    smoothComp += (clamp(0.36 + (gl - 1) * 0.45 + Math.abs(surfer.lean) * 0.35 + crouch + (G.inTube ? 0.3 : 0), 0.08, 0.92) - smoothComp) * Math.min(1, dt * 7);
+    // knees bend into every turn: with the rail angle, the yaw rate and the g-load
+    // (a surfer sinks low to load the rail and rises between turns)
+    const turnK = Math.min(1, Math.abs(surfer.lean) / 0.7) * 0.4 + Math.min(1, Math.abs(surfer.yawRate) / 1.6) * 0.25;
+    smoothComp += (clamp(0.30 + (gl - 1) * 0.5 + turnK + crouch + (G.inTube ? 0.32 : 0), 0.1, 0.95) - smoothComp) * Math.min(1, dt * 6);
     smoothSwing += (clamp(surfer.yawRate * 0.45, -1, 1) - smoothSwing) * Math.min(1, dt * 5);
     const flail = clamp((surfer.bal - 0.35) * 1.2, 0, 1);
     const st = surfer.state;
@@ -626,14 +655,14 @@
     if (surfer.state !== 'ride' || G.mode === 'wipeout') return;
     const amt = surfer.spray;
     if (amt < 0.08) return;
-    const n = Math.min(40, amt * 60 * dt * 30);
+    const n = Math.min(24, amt * 36 * dt * 30);
     const rx = -surfer.fz * Math.sign(surfer.lean), rz = surfer.fx * Math.sign(surfer.lean); // outside of the turn
     for (let i = 0; i < n; i++) {
       const back = -0.5 - Math.random() * 0.4;
       const v = surfer.speed * (0.5 + Math.random() * 0.5);
       rend.spawn(surfer.x + surfer.fx * back - rx * 0.2, surfer.y + 0.1, surfer.z + surfer.fz * back - rz * 0.2,
         -rx * v * 0.9 + surfer.vx * 0.3 + (Math.random() - 0.5), 1.5 + Math.random() * 3 * Math.min(1.5, amt), -rz * v * 0.9 + surfer.vz * 0.3 + (Math.random() - 0.5),
-        0.18 + Math.random() * 0.25, 0.5 + Math.random() * 0.5, 0.5, 2, 1.0, 0.8);
+        0.07 + Math.random() * 0.1, 0.35 + Math.random() * 0.35, 0.15, 2, 1.0, 0.8); // fine droplets fanning off the rail
     }
   }
 
