@@ -1,4 +1,4 @@
-# Reef Pass (v10)
+# Reef Pass (v11)
 
 A physics-first surfing game in the browser. A left-hand reef pass off a small island: pick a wave from the set, get planked into position, paddle in, and carve to the channel.
 
@@ -22,6 +22,7 @@ Edit files in `src/`, then run `python3 build.py` to regenerate `index.html`. `p
 `tests/` holds offline Node checks (`sweep4.js` break timing, `ride_test.js` autopilot ride) and a Playwright driver (`play.js`).
 
 ## Versions
+- **v11**: the open face is shaded like the barrel (same palette, light coming through the thin water near the top, water streaming up the face in flowing streaks, softer lighting); the barrel is lighter and more see-through (brighter ceiling and back wall, sunlight scattering through the curling sheet).
 - **v10**: elbows bend the right way (back, out and down); the arms follow the turn (lead hand reaches into it, back arm swings the other way, both lift as the rail loads) without affecting balance; the barrel grows out of the open face as one wave: the lip throw is limited to grow over ~8 m along the crest from the unbroken shoulder (a tapered mouth instead of a cut), and the lit face glow carries on into the pitching section.
 - **v9**: board-relative controls: Left/Right roll onto that rail and turn the board to its own left/right while held; Up paddles (prone) or puts weight forward to nose down (a little more speed); Down puts weight on the tail to stall for the barrel. The lip now starts thin, flies out nearly level and only then falls (ballistic), landing after ~1.7 lip-fall times instead of 1. New key tests use the board-relative keys (`keys=2|3`, `hold=up|down`).
 - **v8**: Up/Down now carve: the rider rolls onto the rail that turns up (or down) the face and keeps turning while the key is held, through a top turn into a re-entry or cutback (no heading limit; the physics sets the radius and the speed cost); Left/Right still trim. The lip throws about 1.6 wave heights out; the barrel keeps rolling over its own whitewater the whole way down the broken section, narrowing slowly like a funnel, with the foam rolling inside it and spilling out of the mouth. The broken wave holds more height while the barrel rolls. Fixes a v7 bug that left the lip unshaded (dark slab); the barrel ceiling is lit through the lip.

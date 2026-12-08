@@ -76,7 +76,7 @@
       float steep = 1.0 - n.y;
       float back = 0.45 + 0.55 * max(0.0, dot(-uSun, v));
       float faceK = smoothstep(0.03, 0.40, steep) * (1.0 - smoothstep(60.0, 140.0, dist) * 0.6);
-      vec3 faceC = mix(vec3(0.03, 0.23, 0.35), vec3(0.04, 0.38, 0.50), smoothstep(0.05, 0.55, vFace));
+      vec3 faceC = mix(vec3(0.04, 0.27, 0.37), vec3(0.06, 0.44, 0.54), smoothstep(0.05, 0.55, vFace));
       faceC = mix(faceC, vec3(0.13, 0.66, 0.64), smoothstep(0.45, 0.92, vFace) * (0.45 + 0.55 * back));
       base = mix(base, faceC, faceK * 0.95);
       base = mix(base, vec3(0.30, 0.86, 0.70), clamp(vThin * 1.3, 0.0, 1.0) * back * 0.7);
@@ -85,10 +85,16 @@
       float tilt = dot(n.xz, vh);
       base *= 1.0 - clamp(tilt * 7.0, -0.3, 0.45) * smoothstep(45.0, 110.0, dist);
       // faint vertical streaks down the face
-      float streak = vnoise(vec2(dot(vWorld.xz, normalize(vec2(n.z, -n.x)+0.0001)) * 1.5, vEta * 0.6));
+      float along = dot(vWorld.xz, normalize(vec2(n.z, -n.x)+0.0001));
+      float streak = vnoise(vec2(along * 1.5, vEta * 0.6));
       base *= 1.0 + (streak - 0.5) * 0.22 * faceK;
+      // same look as the barrel: light coming through the thin water near the top of the
+      // face, and water streaming up the face in flowing streaks
+      base = mix(base, vec3(0.24, 0.80, 0.70), smoothstep(0.45, 0.97, vFace) * (0.4 + 0.6 * back) * 0.6 * faceK);
+      float fst = vnoise(vec2(along * 1.7, vFace * 6.0 - uTime * 2.2));
+      base = mix(base, vec3(0.80, 0.93, 0.95), smoothstep(0.72, 0.95, fst) * 0.28 * faceK * smoothstep(0.25, 0.85, vFace));
       // diffuse + fresnel sky reflection + sun glint
-      float diff = 0.62 + 0.38 * max(0.0, dot(n, uSun));
+      float diff = mix(0.62 + 0.38 * max(0.0, dot(n, uSun)), 0.80 + 0.20 * max(0.0, dot(n, uSun)), faceK); // faces lit like the barrel (light passes through)
       float fres = pow(1.0 - max(0.0, dot(n, v)), 5.0);
       vec3 c = base * diff;
       c = mix(c, uSky, fres * 0.75 * (1.0 - smoothstep(0.05, 0.3, steep) * 0.7));
@@ -96,7 +102,8 @@
       // dark where it stands up: a smooth gradient that shows the curve of the face
       float upK = clamp(n.y, 0.0, 1.0);
       c = mix(c, uSky * 0.9, faceK * upK * upK * 0.38);
-      c *= 1.0 - faceK * (1.0 - upK) * 0.18;
+      c *= 1.0 - faceK * (1.0 - upK) * 0.08;
+      c += vec3(0.03, 0.11, 0.09) * back * faceK * (0.5 + 0.5 * smoothstep(0.2, 0.9, vFace)); // semi-transparent sea water
       vec3 h = normalize(uSun + v);
       // sun glitter: sparkles on ripples, not a mirror blob
       float sp = pow(max(0.0, dot(n, h)), 60.0);
@@ -378,11 +385,11 @@
             float back = 0.45 + 0.55 * max(0.0, dot(-uSun, v));
             // same palette as the wave face: dark at the base, clear green-blue up high,
             // the thin throwing lip glows where the light comes through it
-            vec3 c = mix(vec3(0.02, 0.19, 0.31), vec3(0.04, 0.38, 0.50), smoothstep(0.05, 0.55, vY));
+            vec3 c = mix(vec3(0.04, 0.27, 0.37), vec3(0.06, 0.44, 0.54), smoothstep(0.05, 0.55, vY));
             c = mix(c, vec3(0.13, 0.66, 0.64), smoothstep(0.45, 0.95, vY) * (0.45 + 0.55 * back));
             float lip = smoothstep(0.15, 0.7, vT);
             c = mix(c, vec3(0.24, 0.80, 0.70), lip * back * 0.7);
-            c *= 0.72 + 0.28 * max(0.0, dot(n, uSun));
+            c *= 0.80 + 0.20 * max(0.0, dot(n, uSun));
             float fres = pow(1.0 - abs(dot(n, v)), 4.0); c = mix(c, uSky, fres * 0.3);
             // water streaming over the lip: streaks along the throw, foamy at the very tip
             float st = vnoise(vec2(vW.x * 1.7 + vW.z * 1.7, vT * 6.0 - uTime * 3.0));
@@ -392,10 +399,12 @@
             // inside the tube: in the lip's shadow, dark blue-green, lit only through the lip
             // the ceiling (vT > 0) is the lip seen from below: thin, so light comes through it
             // (green-blue, brighter toward the tip); the back wall deep in the tube is darker
-            vec3 ceil = mix(vec3(0.08, 0.42, 0.48), vec3(0.24, 0.78, 0.70), smoothstep(0.15, 1.0, vT) * (0.6 + 0.4 * back));
+            vec3 ceil = mix(vec3(0.14, 0.56, 0.58), vec3(0.32, 0.86, 0.78), smoothstep(0.1, 1.0, vT) * (0.6 + 0.4 * back));
             ceil *= 0.9 + 0.2 * vnoise(vec2(vW.x * 0.9 + vW.z * 0.9, vT * 5.0 - uTime * 2.5)); // light rippling through the lip
-            vec3 wall = vec3(0.04, 0.25, 0.33);
-            c = mix(c, mix(wall, ceil, smoothstep(0.0, 0.25, vT)), vIn * 0.75);
+            vec3 wall = vec3(0.09, 0.40, 0.46);
+            c = mix(c, mix(wall, ceil, smoothstep(0.0, 0.25, vT)), vIn * 0.6);
+            // sea water is semi-transparent: sunlight scatters through the curling sheet
+            c += vec3(0.03, 0.11, 0.09) * back * (0.5 + 0.5 * smoothstep(0.2, 0.9, vY));
             if (vA < 0.999 && vA < bayer4(gl_FragCoord.xy)) discard;
             float dist = length(uCam - vW); c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
             gl_FragColor = vec4(posterize(c, 14.0), 1.0); }`,
