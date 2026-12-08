@@ -482,8 +482,11 @@
     // arms: relaxed and low; the lead hand points down the line at waist height,
     // the back hand trails near the back hip; both swing with the turn
     const fl = flail;
-    out.haF.copy(out.shF).add(_a.set(s * (0.20 + armSwing * 0.20) + fl * Math.sin(animT * 13) * 0.35, -0.38 + comp * 0.12 + Math.abs(armSwing) * 0.10 + fl * (0.3 + Math.cos(animT * 11) * 0.3), 0.30 - Math.abs(armSwing) * 0.06));
-    out.haB.copy(out.shB).add(_a.set(s * (0.12 - armSwing * 0.28) + fl * Math.cos(animT * 12) * 0.35, -0.40 + comp * 0.08 + fl * (0.3 + Math.sin(animT * 9) * 0.3), -0.22 - Math.max(0, -armSwing) * 0.12));
+    // arms follow the turn (looks only, no effect on balance): the lead hand reaches
+    // into the turn and the back arm swings the other way, both rising as the rail loads
+    const sw = armSwing, lift = Math.abs(armSwing), idle = Math.sin(animT * 1.3) * 0.03;
+    out.haF.copy(out.shF).add(_a.set(s * (0.22 + sw * 0.28) + fl * Math.sin(animT * 13) * 0.35, -0.36 + comp * 0.12 + lift * 0.26 + idle + fl * (0.3 + Math.cos(animT * 11) * 0.3), 0.30 + sw * 0.06 - lift * 0.04));
+    out.haB.copy(out.shB).add(_a.set(s * (0.10 - sw * 0.36) + fl * Math.cos(animT * 12) * 0.35, -0.40 + comp * 0.08 + lift * 0.18 - idle + fl * (0.3 + Math.sin(animT * 9) * 0.3), -0.24 - Math.max(0, -sw) * 0.14 + Math.max(0, sw) * 0.10));
     // upper-body tilt about the board's long axis, pivoting at the feet
     if (tilt) {
       const c = Math.cos(tilt), sn = Math.sin(tilt), y0 = 0.10;
@@ -503,8 +506,8 @@
     const kd = kneeDrive || 0;
     ik(out.hipF, out.ankF, 0.46, 0.46, new V3(s * 1 + kd * 1.6, 0.1, 0.35), out.kneeF);
     ik(out.hipB, out.ankB, 0.46, 0.46, new V3(s * 1 + kd * 1.6, 0.1, 0.05), out.kneeB);
-    ik(out.shF, out.haF, 0.29, 0.28, new V3(s * 0.3, -1, 0.4), out.elF);
-    ik(out.shB, out.haB, 0.29, 0.28, new V3(s * 0.3, -1, -0.4), out.elB);
+    ik(out.shF, out.haF, 0.29, 0.28, new V3(-s * 0.7, -0.6, 0.45), out.elF); // elbows point back, out and down
+    ik(out.shB, out.haB, 0.29, 0.28, new V3(-s * 0.7, -0.6, -0.45), out.elB);
   }
   // Prone paddling (board frame: +z = nose, +y = up, +x = rider's right).
   // A crawl stroke: the hand enters the water ahead of the shoulder, pulls straight
@@ -613,7 +616,7 @@
     // (a surfer sinks low to load the rail and rises between turns)
     const turnK = Math.min(1, Math.abs(surfer.lean) / 0.7) * 0.4 + Math.min(1, Math.abs(surfer.yawRate) / 1.6) * 0.25;
     smoothComp += (clamp(0.30 + (gl - 1) * 0.5 + turnK + crouch + (G.inTube ? 0.32 : 0), 0.1, 0.95) - smoothComp) * Math.min(1, dt * 6);
-    smoothSwing += (clamp(surfer.yawRate * 0.45, -1, 1) - smoothSwing) * Math.min(1, dt * 5);
+    smoothSwing += (clamp(surfer.yawRate * 0.45 + surfer.lean * 0.55, -1, 1) - smoothSwing) * Math.min(1, dt * 4);
     const flail = clamp((surfer.bal - 0.35) * 1.2, 0, 1);
     const st = surfer.state;
     if (st === 'sit') poseSit(P, animT);

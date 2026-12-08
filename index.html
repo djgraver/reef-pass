@@ -97,7 +97,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <button id="startBtn">Paddle out</button>
 </div></div>
 <div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⤓</button></div></div>
-<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v9</div><div id="stats"></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v10</div><div id="stats"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 // ============================================================================
@@ -1134,9 +1134,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             const k = j * NX + i;
             eta[k] += e;
             if (H > 0.3) face[k] = Math.max(face[k], d > 0 ? e / H : 0.75 * e / H);
+            // thin, lit water near the top of a steep face; it carries on into the pitching
+            // section (fading as the lip throws over it) so the shading doesn't seam at the peel
+            const thinK = broken ? 1 - sstep(0, 1.6 * (w.colTi[c] || 0.9), age) : r * r;
+            if (thinK > 0 && d > -0.8 && d < p.wf * 0.55) thin[k] = Math.max(thin[k], thinK * (1 - Math.abs(d + 0.1) / (p.wf * 0.6)) * clamp(H / 1.2, 0, 1));
             if (!broken) {
-              // thin, lit water near the top of a steep face
-              if (d > -0.8 && d < p.wf * 0.55) thin[k] = Math.max(thin[k], r * r * (1 - Math.abs(d + 0.1) / (p.wf * 0.6)) * clamp(H / 1.2, 0, 1));
             } else {
               // foam: bore front and trail
               const front = d > -1.5 && d < p.wf + 0.3 ? 1 : 0;
@@ -1188,6 +1190,17 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         if (w.minZ > 200) continue;
         if (w._slot === undefined) w._slot = (this.slotN = (this.slotN || 0) + 1) % this.FSLOTS;
         const FO = w._slot * NX; // foam strip offset (in columns)
+        // one continuous wave: the lip's throw may only grow gradually along the crest
+        // away from the unbroken shoulder (a funnel-shaped mouth ~8 m long), so the
+        // pitching crest flows out of the open face instead of starting at a cut
+        const qS = this._qS || (this._qS = new Float32Array(NX));
+        for (let i = 0; i < NX; i++) {
+          const c = Math.round(WX0 + i * WDX - S.COLX0);
+          qS[i] = (c < 0 || c >= S.NCOL || !w.colOk[c] || w.colAge[c] < 0) ? 0 : clamp(w.colAge[c] / (w.colTi[c] * 1.7), 0, 1);
+        }
+        const dq = 0.13 * WDX;
+        for (let i = 1; i < NX; i++) qS[i] = Math.min(qS[i], qS[i - 1] + dq);
+        for (let i = NX - 2; i >= 0; i--) qS[i] = Math.min(qS[i], qS[i + 1] + dq);
         for (let i = 0; i < NX; i++) {
           const x = WX0 + i * WDX; const c = Math.round(x - S.COLX0);
           if (c < 0 || c >= S.NCOL || !w.colOk[c]) continue;
@@ -1221,7 +1234,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             const shoal = sstep(0.12, 0.35, S.depth(x, zc) / Math.max(0.5, Hv)); // fades out where the bore runs up into shallow water
             // the lip's flight: it pitches out of the crest, flies out nearly level at first and
             // only then falls (ballistic: out ~ s, down ~ s^2) over LIPF lip-fall times
-            const LIPF = 1.7, q = clamp(ph / LIPF, 0, 1);
+            const LIPF = 1.7, q = qS[i];
             // barrel width: the lip lands on the lower face / trough, ~3/4 of the way across the face
             // a heavy reef wave throws its lip right out past the bottom of the face
             const W = clamp(1.05 * prof.wf - 0.1 * Hb, 1.0 * Hb, 2.2 * Hb) * (0.85 + 0.25 * plunge) * fun;
@@ -1898,8 +1911,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     // arms: relaxed and low; the lead hand points down the line at waist height,
     // the back hand trails near the back hip; both swing with the turn
     const fl = flail;
-    out.haF.copy(out.shF).add(_a.set(s * (0.20 + armSwing * 0.20) + fl * Math.sin(animT * 13) * 0.35, -0.38 + comp * 0.12 + Math.abs(armSwing) * 0.10 + fl * (0.3 + Math.cos(animT * 11) * 0.3), 0.30 - Math.abs(armSwing) * 0.06));
-    out.haB.copy(out.shB).add(_a.set(s * (0.12 - armSwing * 0.28) + fl * Math.cos(animT * 12) * 0.35, -0.40 + comp * 0.08 + fl * (0.3 + Math.sin(animT * 9) * 0.3), -0.22 - Math.max(0, -armSwing) * 0.12));
+    // arms follow the turn (looks only, no effect on balance): the lead hand reaches
+    // into the turn and the back arm swings the other way, both rising as the rail loads
+    const sw = armSwing, lift = Math.abs(armSwing), idle = Math.sin(animT * 1.3) * 0.03;
+    out.haF.copy(out.shF).add(_a.set(s * (0.22 + sw * 0.28) + fl * Math.sin(animT * 13) * 0.35, -0.36 + comp * 0.12 + lift * 0.26 + idle + fl * (0.3 + Math.cos(animT * 11) * 0.3), 0.30 + sw * 0.06 - lift * 0.04));
+    out.haB.copy(out.shB).add(_a.set(s * (0.10 - sw * 0.36) + fl * Math.cos(animT * 12) * 0.35, -0.40 + comp * 0.08 + lift * 0.18 - idle + fl * (0.3 + Math.sin(animT * 9) * 0.3), -0.24 - Math.max(0, -sw) * 0.14 + Math.max(0, sw) * 0.10));
     // upper-body tilt about the board's long axis, pivoting at the feet
     if (tilt) {
       const c = Math.cos(tilt), sn = Math.sin(tilt), y0 = 0.10;
@@ -1919,8 +1935,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     const kd = kneeDrive || 0;
     ik(out.hipF, out.ankF, 0.46, 0.46, new V3(s * 1 + kd * 1.6, 0.1, 0.35), out.kneeF);
     ik(out.hipB, out.ankB, 0.46, 0.46, new V3(s * 1 + kd * 1.6, 0.1, 0.05), out.kneeB);
-    ik(out.shF, out.haF, 0.29, 0.28, new V3(s * 0.3, -1, 0.4), out.elF);
-    ik(out.shB, out.haB, 0.29, 0.28, new V3(s * 0.3, -1, -0.4), out.elB);
+    ik(out.shF, out.haF, 0.29, 0.28, new V3(-s * 0.7, -0.6, 0.45), out.elF); // elbows point back, out and down
+    ik(out.shB, out.haB, 0.29, 0.28, new V3(-s * 0.7, -0.6, -0.45), out.elB);
   }
   // Prone paddling (board frame: +z = nose, +y = up, +x = rider's right).
   // A crawl stroke: the hand enters the water ahead of the shoulder, pulls straight
@@ -2029,7 +2045,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     // (a surfer sinks low to load the rail and rises between turns)
     const turnK = Math.min(1, Math.abs(surfer.lean) / 0.7) * 0.4 + Math.min(1, Math.abs(surfer.yawRate) / 1.6) * 0.25;
     smoothComp += (clamp(0.30 + (gl - 1) * 0.5 + turnK + crouch + (G.inTube ? 0.32 : 0), 0.1, 0.95) - smoothComp) * Math.min(1, dt * 6);
-    smoothSwing += (clamp(surfer.yawRate * 0.45, -1, 1) - smoothSwing) * Math.min(1, dt * 5);
+    smoothSwing += (clamp(surfer.yawRate * 0.45 + surfer.lean * 0.55, -1, 1) - smoothSwing) * Math.min(1, dt * 4);
     const flail = clamp((surfer.bal - 0.35) * 1.2, 0, 1);
     const st = surfer.state;
     if (st === 'sit') poseSit(P, animT);

@@ -476,9 +476,11 @@
             const k = j * NX + i;
             eta[k] += e;
             if (H > 0.3) face[k] = Math.max(face[k], d > 0 ? e / H : 0.75 * e / H);
+            // thin, lit water near the top of a steep face; it carries on into the pitching
+            // section (fading as the lip throws over it) so the shading doesn't seam at the peel
+            const thinK = broken ? 1 - sstep(0, 1.6 * (w.colTi[c] || 0.9), age) : r * r;
+            if (thinK > 0 && d > -0.8 && d < p.wf * 0.55) thin[k] = Math.max(thin[k], thinK * (1 - Math.abs(d + 0.1) / (p.wf * 0.6)) * clamp(H / 1.2, 0, 1));
             if (!broken) {
-              // thin, lit water near the top of a steep face
-              if (d > -0.8 && d < p.wf * 0.55) thin[k] = Math.max(thin[k], r * r * (1 - Math.abs(d + 0.1) / (p.wf * 0.6)) * clamp(H / 1.2, 0, 1));
             } else {
               // foam: bore front and trail
               const front = d > -1.5 && d < p.wf + 0.3 ? 1 : 0;
@@ -530,6 +532,17 @@
         if (w.minZ > 200) continue;
         if (w._slot === undefined) w._slot = (this.slotN = (this.slotN || 0) + 1) % this.FSLOTS;
         const FO = w._slot * NX; // foam strip offset (in columns)
+        // one continuous wave: the lip's throw may only grow gradually along the crest
+        // away from the unbroken shoulder (a funnel-shaped mouth ~8 m long), so the
+        // pitching crest flows out of the open face instead of starting at a cut
+        const qS = this._qS || (this._qS = new Float32Array(NX));
+        for (let i = 0; i < NX; i++) {
+          const c = Math.round(WX0 + i * WDX - S.COLX0);
+          qS[i] = (c < 0 || c >= S.NCOL || !w.colOk[c] || w.colAge[c] < 0) ? 0 : clamp(w.colAge[c] / (w.colTi[c] * 1.7), 0, 1);
+        }
+        const dq = 0.13 * WDX;
+        for (let i = 1; i < NX; i++) qS[i] = Math.min(qS[i], qS[i - 1] + dq);
+        for (let i = NX - 2; i >= 0; i--) qS[i] = Math.min(qS[i], qS[i + 1] + dq);
         for (let i = 0; i < NX; i++) {
           const x = WX0 + i * WDX; const c = Math.round(x - S.COLX0);
           if (c < 0 || c >= S.NCOL || !w.colOk[c]) continue;
@@ -563,7 +576,7 @@
             const shoal = sstep(0.12, 0.35, S.depth(x, zc) / Math.max(0.5, Hv)); // fades out where the bore runs up into shallow water
             // the lip's flight: it pitches out of the crest, flies out nearly level at first and
             // only then falls (ballistic: out ~ s, down ~ s^2) over LIPF lip-fall times
-            const LIPF = 1.7, q = clamp(ph / LIPF, 0, 1);
+            const LIPF = 1.7, q = qS[i];
             // barrel width: the lip lands on the lower face / trough, ~3/4 of the way across the face
             // a heavy reef wave throws its lip right out past the bottom of the face
             const W = clamp(1.05 * prof.wf - 0.1 * Hb, 1.0 * Hb, 2.2 * Hb) * (0.85 + 0.25 * plunge) * fun;
