@@ -561,16 +561,18 @@
             const fun = 1 - 0.4 * sstep(TUBE - 1.5, COLL, ph);
             const Hv = Math.max(H, Hb * fun); // crest feeding the lip
             const shoal = sstep(0.12, 0.35, S.depth(x, zc) / Math.max(0.5, Hv)); // fades out where the bore runs up into shallow water
-            const q = Math.pow(clamp(ph, 0, 1), 1.4); // slow start: the mouth of the barrel opens as an oval, not a cut
+            // the lip's flight: it pitches out of the crest, flies out nearly level at first and
+            // only then falls (ballistic: out ~ s, down ~ s^2) over LIPF lip-fall times
+            const LIPF = 1.7, q = clamp(ph / LIPF, 0, 1);
             // barrel width: the lip lands on the lower face / trough, ~3/4 of the way across the face
             // a heavy reef wave throws its lip right out past the bottom of the face
             const W = clamp(1.05 * prof.wf - 0.1 * Hb, 1.0 * Hb, 2.2 * Hb) * (0.85 + 0.25 * plunge) * fun;
             const settle = 0.5 * sstep(COLL - 1.2, COLL, ph); // the barrel holds over the whitewater, then sinks into the bore at the end
             const dT = 0.06 * Hb + 0.14 * Hb * q, yT = Hv * (1 + 0.10 * q) * (1 - 0.5 * settle);
-            const dTip = dT + W * Math.pow(q, 0.7), yTip = Math.max(Math.max(0, sh(dT + W * Math.pow(q, 0.7))) + 0.02, yT * (1 - Math.pow(q, 1.35)));
-            const hook = 0.35 * q * q; // the falling curtain hooks back under itself just before it lands
+            const out = q * (1.2 - 0.2 * q), dTip = dT + W * out, yTip = Math.max(Math.max(0, sh(dTip)) + 0.02, yT * (1 - q * q));
+            const hook = 0.35 * q * q * q; // the falling curtain hooks back under itself just before it lands
             dLand = dT + W; lipW = W; lipY = yT;
-            const th0 = Hb * (0.10 + 0.16 * q), th1 = 0.05 + 0.04 * Hb;
+            const th0 = Hb * (0.04 + 0.22 * q), th1 = 0.05 + 0.04 * Hb;
             const db = -prof.wb * 0.10, yb = sh(db);
             const d0 = Math.max(dT + 0.3, prof.wf * 0.7), y0 = sh(d0);
             // face point at a given height (the face is monotonic: invert by bisection)
@@ -579,7 +581,7 @@
             const put = (q2, dd, yy, tt, ink) => {
               const k = k0 + q2;
               lp[k * 3] = x + nx * dd; lp[k * 3 + 1] = yy; lp[k * 3 + 2] = zc + nz * dd;
-              la[k] = sstep(0.04, 0.3, ph) * (1 - sstep(COLL - 0.7, COLL, ph)) * shoal; // first pinch of the lip = just the steepening face
+              la[k] = sstep(0.02, 0.15, ph) * (1 - sstep(COLL - 0.7, COLL, ph)) * shoal; // first pinch of the lip = just the steepening face
               this.lipIn[k] = ink || 0; this.lipT[k] = tt; this.lipY[k] = clamp(yy / Math.max(0.5, Hv), 0, 1.2);
             };
             // outer surface: back root -> top -> outside of the lip -> tip
@@ -631,7 +633,7 @@
             }
             // landing: the curtain hits the flat in front of the wave; spray shoots out low
             // and forward, and a churning foamball fills the back of the tube
-            if (ph > 0.9 && ph < 1.4) {
+            if (ph > 0.9 * 1.7 && ph < 1.3 * 1.7) {
               const nn = (1.2 + 1.5 * plunge) * Hb * dt * 30 * lod;
               for (let qq = 0; qq < nn; qq++) {
                 const dd = dLand + (rnd() - 0.3) * 0.6;
@@ -640,7 +642,7 @@
                   0.18 + rnd() * 0.2 * Hb, 0.4 + rnd() * 0.4, 0.5, 0, 0.95, 1.2);
               }
             }
-            if (ph > 1.1 && ph < TUBE && rnd() < 0.8 * lod) {
+            if (ph > 1.05 * 1.7 && ph < TUBE && rnd() < 0.8 * lod) {
               const nn = 1 + (rnd() < Hb * 0.3 ? 1 : 0);
               for (let qq = 0; qq < nn; qq++) {
                 const dd = d0 + (dLand - d0) * (0.2 + rnd() * 0.6);

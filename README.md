@@ -1,4 +1,4 @@
-# Reef Pass (v8)
+# Reef Pass (v9)
 
 A physics-first surfing game in the browser. A left-hand reef pass off a small island: pick a wave from the set, get planked into position, paddle in, and carve to the channel.
 
@@ -22,6 +22,7 @@ Edit files in `src/`, then run `python3 build.py` to regenerate `index.html`. `p
 `tests/` holds offline Node checks (`sweep4.js` break timing, `ride_test.js` autopilot ride) and a Playwright driver (`play.js`).
 
 ## Versions
+- **v9**: board-relative controls: Left/Right roll onto that rail and turn the board to its own left/right while held; Up paddles (prone) or puts weight forward to nose down (a little more speed); Down puts weight on the tail to stall for the barrel. The lip now starts thin, flies out nearly level and only then falls (ballistic), landing after ~1.7 lip-fall times instead of 1. New key tests use the board-relative keys (`keys=2|3`, `hold=up|down`).
 - **v8**: Up/Down now carve: the rider rolls onto the rail that turns up (or down) the face and keeps turning while the key is held, through a top turn into a re-entry or cutback (no heading limit; the physics sets the radius and the speed cost); Left/Right still trim. The lip throws about 1.6 wave heights out; the barrel keeps rolling over its own whitewater the whole way down the broken section, narrowing slowly like a funnel, with the foam rolling inside it and spilling out of the mouth. The broken wave holds more height while the barrel rolls. Fixes a v7 bug that left the lip unshaded (dark slab); the barrel ceiling is lit through the lip.
 - **v7**: the face carries on up into the lip as an oval (about 58° just under the lip, narrowing to ~1.6 wave heights wide as it goes hollow) instead of bending where it pitches; the lip fades in as the face steepens; the barrel stays open about twice as long (to 4.6x the lip-fall time) and the wave keeps its height while the tube is open, so the tube runs a long way down the line; as it collapses, a tall rolling whitewater wall of tumbling foam clumps swallows it and keeps rolling for several seconds; sets ~18% bigger and the rider ~7% smaller.
 - **v6**: the wave face keeps a curved, concave profile through and after the break instead of standing up into a vertical wall: steep just under the lip, easing to a gentle slope at the bottom; the lip throws about 1.3 wave heights forward for an oval barrel that is wider than it is tall; tube interior shades gradually from the face into the dark ceiling; the face catches the sky where it flattens and darkens where it stands up, so the curve reads on screen; no step in the water where breaking meets unbroken sections. New closed-loop key playtest (`keys=2`).

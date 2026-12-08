@@ -26,13 +26,15 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
     const K=window.__keys; window.__apActive=true;
     // autopilot: picks a heading on the face (speed-matched angle plus a correction toward
     // a target height on the face) and feeds it through the same camera-free heading input
-    if(o.keys==='3'){ // turn test: trim right, then hold UP (turn up the face), then hold LEFT
-      window.__apActive=false; const K=window.__keys; setInterval(()=>{ const G=window.__G; if(G.mode!=='ride'){K['arrowright']=K['arrowup']=K['arrowleft']=false; return;} const t=G.ride.t;
-        K['arrowdown']=t>=1.2&&t<1.7; K['arrowup']=t>=1.7&&t<2.5; K['arrowright']=!(K['arrowdown']||K['arrowup']); },30); return; }
-    if(o.keys==='2'){ // closed-loop human-ish: hold right; watch where you are on the face and the curl
-      window.__apActive=false; const K=window.__keys; setInterval(()=>{ const G=window.__G; if(G.mode!=='ride'){K['arrowright']=K['arrowup']=K['arrowdown']=K[' ']=false; return;}
-        const bw=window.__surfer.info.wave; K['arrowright']=true; if(!bw) return; const u=bw.d/bw.wf; // 0 crest .. 1 trough
-        K['arrowup']=u>0.55; K['arrowdown']=u<0.22; K[' ']=u>0.3&&u<0.6; },30); return; }
+    if(o.keys==='4'){ // sign check: hold RIGHT for 0.6 s after 1 s
+      window.__apActive=false; const K=window.__keys; setInterval(()=>{ const G=window.__G; if(G.mode!=='ride'){K['arrowright']=false; return;} const t=G.ride.t; K['arrowright']=t>1&&t<1.6; },30); return; }
+    if(o.keys==='2'||o.keys==='3'){ // board-relative keys, human-ish closed loop: look at the heading and where you are on the face
+      // keys=3 adds a bottom turn (RIGHT) then a top turn (LEFT) at 1.5 s
+      window.__apActive=false; const K=window.__keys; const seq=o.keys==='3';
+      setInterval(()=>{ const G=window.__G; const s=window.__surfer; K['arrowleft']=K['arrowright']=K[' ']=false; if(G.mode!=='ride') return; const bw=s.info.wave; if(!bw) return; const t=G.ride.t;
+        if(seq && t>1.5 && t<1.9){ K['arrowright']=true; return; } if(seq && t>=1.9 && t<2.7){ K['arrowleft']=true; return; }
+        const ang=Math.atan2(s.fx*bw.dz - s.fz*bw.dx, s.fx*bw.dx+s.fz*bw.dz)*57.3, u=bw.d/bw.wf;
+        const tg=55 + (u>0.6?25:u<0.25?-25:0); if(ang<tg-6) K['arrowleft']=true; else if(ang>tg+6) K['arrowright']=true; K[' ']=u>0.3&&u<0.6; if(o.hold) K['arrow'+o.hold]=true; },30); return; }
     if(o.keys==='1'){ // drive with real key state: hold right, alternate up/down on the face
       window.__apActive=false; const K=window.__keys; setInterval(()=>{ const G=window.__G; const t=G.ride?G.ride.t:0; if(G.mode!=='ride'){K['arrowright']=K['arrowup']=K['arrowdown']=false; return;} K['arrowright']=true; const ph=(t%2.0)/2.0; K['arrowup']=ph<0.3; K['arrowdown']=ph>=0.5&&ph<0.8; },30); return; }
     window.__dirInput=()=>{

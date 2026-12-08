@@ -310,26 +310,11 @@
     }
     return { x, z };
   }
-  // Up / Down while riding = carve: roll onto the rail that turns the board up (or down)
-  // the face and KEEP turning for as long as the key is held: past straight-up into a
-  // re-entry / cutback, past straight-down into a full roundhouse.  No heading limit; the
-  // physics decides the radius (lean, speed, grip) and how much speed the climb costs.
-  const carveSt = { key: 0, sign: 0 };
-  function carveInput() {
-    if (window.__carveInput) return window.__carveInput();
-    const bw = surfer.info.wave;
-    if (surfer.state !== 'ride' || !bw) { carveSt.key = 0; return 0; }
-    const up = !!(keys['arrowup'] || keys['w']), dn = !!(keys['arrowdown'] || keys['s']);
-    const key = up && !dn ? 1 : dn && !up ? -1 : 0;
-    if (!key) { carveSt.key = 0; return 0; }
-    if (key !== carveSt.key) {
-      // latch the rail that turns toward up (-n) or down (+n) the face, from the heading now
-      const tx = -bw.dx * key, tz = -bw.dz * key, rx = -surfer.fz, rz = surfer.fx;
-      const side = tx * rx + tz * rz, fwd = tx * surfer.fx + tz * surfer.fz;
-      carveSt.sign = Math.abs(side) > 0.05 || fwd > 0 ? (Math.sign(side) || 1) : (carveSt.sign || 1);
-      carveSt.key = key;
-    }
-    return carveSt.sign * (driveInput() ? 1 : 0.85);
+  function boardInput() {
+    if (window.__boardInput) return window.__boardInput();
+    const R = !!(keys['arrowright'] || keys['d']), L = !!(keys['arrowleft'] || keys['a']);
+    const U = !!(keys['arrowup'] || keys['w']), D = !!(keys['arrowdown'] || keys['s']);
+    return { steer: (R ? 1 : 0) - (L ? 1 : 0), weight: (U ? 1 : 0) - (D ? 1 : 0) };
   }
   function driveInput() { return window.__driveInput ? window.__driveInput() : !!(keys[' '] || keys['shift']); }
   function proneSteer(dir) {
@@ -365,8 +350,11 @@
     for (let i = 0; i < sub; i++) {
       const dir = dirInput();
       let input;
-      if (surfer.state === 'ride') { const cv = carveInput(); input = cv ? { steer: cv, drive: driveInput() } : { dir, drive: driveInput() }; }
-      else input = { steer: proneSteer(dir) };
+      // board-relative controls: left/right roll onto that rail (turn to the board's
+      // left/right); up = weight forward / nose down (or paddle), down = weight back / stall
+      const bc = boardInput();
+      if (surfer.state === 'ride') input = window.__dirInput ? { dir, drive: driveInput() } : { steer: bc.steer * (driveInput() ? 1 : 0.85), weight: bc.weight, drive: driveInput() };
+      else input = { steer: window.__dirInput ? proneSteer(dir) : bc.steer * 0.8 };
       if (surfer.state === 'paddle') {
         surfer.paddling = true;
         // you can angle the takeoff, but a paddler can't catch a wave going sideways to it
@@ -378,7 +366,7 @@
         }
         // paddle hard once the wave is close (or when told to)
         const bw0 = surfer.info.wave; const close = bw0 && bw0.d < bw0.wf + 10;
-        S.SP.paddle = (close || driveInput()) ? 1.9 : 1.55;
+        S.SP.paddle = (close || driveInput() || bc.weight > 0) ? 1.9 : bc.weight < 0 ? 0.9 : 1.55;
       }
       surfer.step(h, ocean, input);
     }
@@ -651,7 +639,8 @@
       const extra = clamp(surfer.leanReq - surfer.lean, -0.4, 0.4);
       const tilt = surfer.lean * 0.55 + extra * 0.6;
       updateSway(dt);
-      poseStanding(P, smoothComp, tilt, 0, smoothSwing * G.stance, flail, sway, sway.knee);
+      G.wFwd = (G.wFwd || 0) + ((surfer.weightCmd || 0) - (G.wFwd || 0)) * Math.min(1, dt * 5);
+      poseStanding(P, smoothComp, tilt, G.wFwd * 0.18, smoothSwing * G.stance, flail, sway, sway.knee);
     }
     applyPose(P);
     body.visible = true;
@@ -822,7 +811,7 @@
       $('balBar').style.width = clamp(surfer.bal * 100, 0, 100) + '%';
       $('balBar').style.background = surfer.bal > 0.6 ? '#ff4a2a' : surfer.bal > 0.3 ? '#ffb02a' : '#5fe08a';
       $('tube').style.opacity = G.inTube && m === 'ride' ? 1 : 0;
-      const prompt = m === 'paddle' ? (G.caught ? (G.assist ? 'Popping up…' : 'POP UP!  [Space]') : 'Paddling… ←/→ angle the takeoff · Space paddle hard') : '';
+      const prompt = m === 'paddle' ? (G.caught ? (G.assist ? 'Popping up…' : 'POP UP!  [Space]') : 'Paddling… ←/→ angle the takeoff · ↑ paddle hard') : '';
       $('prompt').textContent = prompt; $('prompt').className = G.caught ? 'hot' : '';
     } else { $('prompt').textContent = ''; $('tube').style.opacity = 0; }
     // popups

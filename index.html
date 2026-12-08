@@ -79,25 +79,25 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <p>A column breaks when its height passes about 0.8-1.0 x the depth (steeper reef = higher index). The Iribarren number at that moment decides how hard the lip throws. The angled ledge makes the break peel toward the channel at about 7 m/s for roughly 11 s.</p>
   <h3>How the board works</h3>
   <p>Gravity pulls you down the moving face. Fins resist sideways slip, so the board carves on its rail. You balance over the rail, so the turn radius is what your lean can hold at your speed (R = v&sup2; / g tan&theta;): slow turns are tight, fast turns are long arcs, and the rail can't bite tighter than its own curve. Lay it over harder than the fins can hold and the tail slides (spray, lost speed, spin-out).</p>
-  <p>The arrows say where you want to go on the screen, and the camera rides along with the wave. Your rider rolls onto whichever rail turns the board that way, with the lag of a real body. Holding <kbd>→</kbd> (or <kbd>←</kbd>) trims down the line at the angle that keeps you in the wave.</p>
-  <p><kbd>↑</kbd> / <kbd>↓</kbd> carve: you roll onto the rail that turns the board up (or down) the face and keep turning for as long as you hold it, all the way round into a re-entry or cutback. Let go and hold <kbd>→</kbd> to come back to trim. Climbing costs speed, so turn up off a fast bottom turn.</p>
+  <p>The controls are relative to the board, like standing on it. <kbd>←</kbd> / <kbd>→</kbd> roll the rider onto that rail and the board turns to its own left or right for as long as you hold it, with the lag of a real body; the physics sets the radius (lean, speed, grip). On this left, going down the line, <kbd>←</kbd> turns you up the face and <kbd>→</kbd> turns you down it.</p>
+  <p><kbd>↑</kbd> paddles (prone) or puts your weight forward to nose the board down for a little more speed. <kbd>↓</kbd> puts weight on the tail to slow down and stall into the barrel. Both are subtle.</p>
   <h3>Keys</h3>
-  <p><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> where to go on screen (paddling: angle the takeoff) · hold <kbd>Space</kbd> drive (knees bent: more grip, tighter rail, speed out of loaded turns; while paddling: paddle hard / pop up) · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
+  <p><kbd>←</kbd><kbd>→</kbd> turn the board (paddling: angle the takeoff) · <kbd>↑</kbd> paddle hard / weight forward · <kbd>↓</kbd> weight back (stall) · hold <kbd>Space</kbd> drive (knees bent: more grip, tighter rail, speed out of loaded turns; while paddling: paddle hard / pop up) · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
 </div>
 <div id="title"><div class="card panel">
   <h1>Reef Pass</h1>
   <p>A left-hand reef pass off a small island. Pick a wave from the set, get planked into position, paddle in, and draw lines with your rail all the way to the channel.</p>
   <div class="keys">
     <div><kbd>↑</kbd><kbd>↓</kbd> choose wave, <kbd>Space</kbd> go</div>
-    <div><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> point where you want to go on the wave</div>
+    <div><kbd>←</kbd><kbd>→</kbd> turn the board · <kbd>↑</kbd> paddle / nose down · <kbd>↓</kbd> stall</div>
     <div>hold <kbd>Space</kbd> drive through the turn</div>
     <div><kbd>C</kbd> camera · <kbd>H</kbd> physics notes</div>
   </div>
-  <p style="opacity:.75;font-size:13px">Hold → to trim down the line. Drop to the bottom (↓), drive up the face (↑), and redirect under the lip. Don't get caught by the whitewater.</p>
+  <p style="opacity:.75;font-size:13px">Angle down the line with ←, bottom turn with →, come back up the face with ←. Stall with ↓ to let the barrel catch you. Don't get caught by the whitewater.</p>
   <button id="startBtn">Paddle out</button>
 </div></div>
 <div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⤓</button></div></div>
-<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v8</div><div id="stats"></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v9</div><div id="stats"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 // ============================================================================
@@ -575,7 +575,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         // --- rider lean: damped spring toward commanded rail angle.
         // input.dir = desired heading (world x,z): the rider rolls onto the rail that
         // turns the board toward it.  input.steer is the raw rail command (legacy/autopilot).
-        const w = 0;
+        // weight: forward = nose down (flatter planing angle, less drag, more of gravity
+        // along the board); back = weight on the tail (stall: the tail digs and bleeds speed)
+        this.weightCmd = clamp(input.weight || 0, -1, 1);
+        this.weight += (this.weightCmd - this.weight) * Math.min(1, dt * 4);
+        const w = this.weight, wF = Math.max(0, w), wB = Math.max(0, -w);
         const drive = input.drive ? 1 : 0;
         const leanMax = SP.leanMax * (1 + 0.15 * drive);
         let leanT;
@@ -595,8 +599,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         this.pumpT = this.pumpT * Math.exp(-dt * 2.5) + Math.abs(this.leanV) * dt;
         const pump = clamp(this.pumpT, 0, 1.2) * Math.min(1, this.slope * 1.6) * 1.1;
         // --- planing drag along the board (driving = knees bent, slightly more wetted area)
-        const trim = 1 + 0.12 * drive;
-        const dragF = -(SP.cdQ * trim * vf * Math.abs(vf) + SP.cdL * trim * vf) - (Math.abs(vf) < 2.2 ? 0.8 * vf : 0);
+        const trim = (1 + 0.12 * drive) * (1 - 0.14 * wF) * (1 + 0.7 * wB);
+        const dragF = -(SP.cdQ * trim * vf * Math.abs(vf) + SP.cdL * trim * vf) - (Math.abs(vf) < 2.2 ? 0.8 * vf : 0) - wB * 0.15 * vf + wF * 0.35 * Math.min(1, this.slope * 2) * Math.sign(vf || 1);
         const railS = Math.sin(Math.abs(this.lean));
         // --- lateral grip (compressing = more load through the fins)
         // on a steep face the rider sets the uphill rail without thinking about it
@@ -1215,16 +1219,18 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             const fun = 1 - 0.4 * sstep(TUBE - 1.5, COLL, ph);
             const Hv = Math.max(H, Hb * fun); // crest feeding the lip
             const shoal = sstep(0.12, 0.35, S.depth(x, zc) / Math.max(0.5, Hv)); // fades out where the bore runs up into shallow water
-            const q = Math.pow(clamp(ph, 0, 1), 1.4); // slow start: the mouth of the barrel opens as an oval, not a cut
+            // the lip's flight: it pitches out of the crest, flies out nearly level at first and
+            // only then falls (ballistic: out ~ s, down ~ s^2) over LIPF lip-fall times
+            const LIPF = 1.7, q = clamp(ph / LIPF, 0, 1);
             // barrel width: the lip lands on the lower face / trough, ~3/4 of the way across the face
             // a heavy reef wave throws its lip right out past the bottom of the face
             const W = clamp(1.05 * prof.wf - 0.1 * Hb, 1.0 * Hb, 2.2 * Hb) * (0.85 + 0.25 * plunge) * fun;
             const settle = 0.5 * sstep(COLL - 1.2, COLL, ph); // the barrel holds over the whitewater, then sinks into the bore at the end
             const dT = 0.06 * Hb + 0.14 * Hb * q, yT = Hv * (1 + 0.10 * q) * (1 - 0.5 * settle);
-            const dTip = dT + W * Math.pow(q, 0.7), yTip = Math.max(Math.max(0, sh(dT + W * Math.pow(q, 0.7))) + 0.02, yT * (1 - Math.pow(q, 1.35)));
-            const hook = 0.35 * q * q; // the falling curtain hooks back under itself just before it lands
+            const out = q * (1.2 - 0.2 * q), dTip = dT + W * out, yTip = Math.max(Math.max(0, sh(dTip)) + 0.02, yT * (1 - q * q));
+            const hook = 0.35 * q * q * q; // the falling curtain hooks back under itself just before it lands
             dLand = dT + W; lipW = W; lipY = yT;
-            const th0 = Hb * (0.10 + 0.16 * q), th1 = 0.05 + 0.04 * Hb;
+            const th0 = Hb * (0.04 + 0.22 * q), th1 = 0.05 + 0.04 * Hb;
             const db = -prof.wb * 0.10, yb = sh(db);
             const d0 = Math.max(dT + 0.3, prof.wf * 0.7), y0 = sh(d0);
             // face point at a given height (the face is monotonic: invert by bisection)
@@ -1233,7 +1239,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             const put = (q2, dd, yy, tt, ink) => {
               const k = k0 + q2;
               lp[k * 3] = x + nx * dd; lp[k * 3 + 1] = yy; lp[k * 3 + 2] = zc + nz * dd;
-              la[k] = sstep(0.04, 0.3, ph) * (1 - sstep(COLL - 0.7, COLL, ph)) * shoal; // first pinch of the lip = just the steepening face
+              la[k] = sstep(0.02, 0.15, ph) * (1 - sstep(COLL - 0.7, COLL, ph)) * shoal; // first pinch of the lip = just the steepening face
               this.lipIn[k] = ink || 0; this.lipT[k] = tt; this.lipY[k] = clamp(yy / Math.max(0.5, Hv), 0, 1.2);
             };
             // outer surface: back root -> top -> outside of the lip -> tip
@@ -1285,7 +1291,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             }
             // landing: the curtain hits the flat in front of the wave; spray shoots out low
             // and forward, and a churning foamball fills the back of the tube
-            if (ph > 0.9 && ph < 1.4) {
+            if (ph > 0.9 * 1.7 && ph < 1.3 * 1.7) {
               const nn = (1.2 + 1.5 * plunge) * Hb * dt * 30 * lod;
               for (let qq = 0; qq < nn; qq++) {
                 const dd = dLand + (rnd() - 0.3) * 0.6;
@@ -1294,7 +1300,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
                   0.18 + rnd() * 0.2 * Hb, 0.4 + rnd() * 0.4, 0.5, 0, 0.95, 1.2);
               }
             }
-            if (ph > 1.1 && ph < TUBE && rnd() < 0.8 * lod) {
+            if (ph > 1.05 * 1.7 && ph < TUBE && rnd() < 0.8 * lod) {
               const nn = 1 + (rnd() < Hb * 0.3 ? 1 : 0);
               for (let qq = 0; qq < nn; qq++) {
                 const dd = d0 + (dLand - d0) * (0.2 + rnd() * 0.6);
@@ -1720,26 +1726,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     }
     return { x, z };
   }
-  // Up / Down while riding = carve: roll onto the rail that turns the board up (or down)
-  // the face and KEEP turning for as long as the key is held: past straight-up into a
-  // re-entry / cutback, past straight-down into a full roundhouse.  No heading limit; the
-  // physics decides the radius (lean, speed, grip) and how much speed the climb costs.
-  const carveSt = { key: 0, sign: 0 };
-  function carveInput() {
-    if (window.__carveInput) return window.__carveInput();
-    const bw = surfer.info.wave;
-    if (surfer.state !== 'ride' || !bw) { carveSt.key = 0; return 0; }
-    const up = !!(keys['arrowup'] || keys['w']), dn = !!(keys['arrowdown'] || keys['s']);
-    const key = up && !dn ? 1 : dn && !up ? -1 : 0;
-    if (!key) { carveSt.key = 0; return 0; }
-    if (key !== carveSt.key) {
-      // latch the rail that turns toward up (-n) or down (+n) the face, from the heading now
-      const tx = -bw.dx * key, tz = -bw.dz * key, rx = -surfer.fz, rz = surfer.fx;
-      const side = tx * rx + tz * rz, fwd = tx * surfer.fx + tz * surfer.fz;
-      carveSt.sign = Math.abs(side) > 0.05 || fwd > 0 ? (Math.sign(side) || 1) : (carveSt.sign || 1);
-      carveSt.key = key;
-    }
-    return carveSt.sign * (driveInput() ? 1 : 0.85);
+  function boardInput() {
+    if (window.__boardInput) return window.__boardInput();
+    const R = !!(keys['arrowright'] || keys['d']), L = !!(keys['arrowleft'] || keys['a']);
+    const U = !!(keys['arrowup'] || keys['w']), D = !!(keys['arrowdown'] || keys['s']);
+    return { steer: (R ? 1 : 0) - (L ? 1 : 0), weight: (U ? 1 : 0) - (D ? 1 : 0) };
   }
   function driveInput() { return window.__driveInput ? window.__driveInput() : !!(keys[' '] || keys['shift']); }
   function proneSteer(dir) {
@@ -1775,8 +1766,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     for (let i = 0; i < sub; i++) {
       const dir = dirInput();
       let input;
-      if (surfer.state === 'ride') { const cv = carveInput(); input = cv ? { steer: cv, drive: driveInput() } : { dir, drive: driveInput() }; }
-      else input = { steer: proneSteer(dir) };
+      // board-relative controls: left/right roll onto that rail (turn to the board's
+      // left/right); up = weight forward / nose down (or paddle), down = weight back / stall
+      const bc = boardInput();
+      if (surfer.state === 'ride') input = window.__dirInput ? { dir, drive: driveInput() } : { steer: bc.steer * (driveInput() ? 1 : 0.85), weight: bc.weight, drive: driveInput() };
+      else input = { steer: window.__dirInput ? proneSteer(dir) : bc.steer * 0.8 };
       if (surfer.state === 'paddle') {
         surfer.paddling = true;
         // you can angle the takeoff, but a paddler can't catch a wave going sideways to it
@@ -1788,7 +1782,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         }
         // paddle hard once the wave is close (or when told to)
         const bw0 = surfer.info.wave; const close = bw0 && bw0.d < bw0.wf + 10;
-        S.SP.paddle = (close || driveInput()) ? 1.9 : 1.55;
+        S.SP.paddle = (close || driveInput() || bc.weight > 0) ? 1.9 : bc.weight < 0 ? 0.9 : 1.55;
       }
       surfer.step(h, ocean, input);
     }
@@ -2061,7 +2055,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       const extra = clamp(surfer.leanReq - surfer.lean, -0.4, 0.4);
       const tilt = surfer.lean * 0.55 + extra * 0.6;
       updateSway(dt);
-      poseStanding(P, smoothComp, tilt, 0, smoothSwing * G.stance, flail, sway, sway.knee);
+      G.wFwd = (G.wFwd || 0) + ((surfer.weightCmd || 0) - (G.wFwd || 0)) * Math.min(1, dt * 5);
+      poseStanding(P, smoothComp, tilt, G.wFwd * 0.18, smoothSwing * G.stance, flail, sway, sway.knee);
     }
     applyPose(P);
     body.visible = true;
@@ -2232,7 +2227,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       $('balBar').style.width = clamp(surfer.bal * 100, 0, 100) + '%';
       $('balBar').style.background = surfer.bal > 0.6 ? '#ff4a2a' : surfer.bal > 0.3 ? '#ffb02a' : '#5fe08a';
       $('tube').style.opacity = G.inTube && m === 'ride' ? 1 : 0;
-      const prompt = m === 'paddle' ? (G.caught ? (G.assist ? 'Popping up…' : 'POP UP!  [Space]') : 'Paddling… ←/→ angle the takeoff · Space paddle hard') : '';
+      const prompt = m === 'paddle' ? (G.caught ? (G.assist ? 'Popping up…' : 'POP UP!  [Space]') : 'Paddling… ←/→ angle the takeoff · ↑ paddle hard') : '';
       $('prompt').textContent = prompt; $('prompt').className = G.caught ? 'hot' : '';
     } else { $('prompt').textContent = ''; $('tube').style.opacity = 0; }
     // popups

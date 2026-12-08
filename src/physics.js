@@ -473,7 +473,11 @@
         // --- rider lean: damped spring toward commanded rail angle.
         // input.dir = desired heading (world x,z): the rider rolls onto the rail that
         // turns the board toward it.  input.steer is the raw rail command (legacy/autopilot).
-        const w = 0;
+        // weight: forward = nose down (flatter planing angle, less drag, more of gravity
+        // along the board); back = weight on the tail (stall: the tail digs and bleeds speed)
+        this.weightCmd = clamp(input.weight || 0, -1, 1);
+        this.weight += (this.weightCmd - this.weight) * Math.min(1, dt * 4);
+        const w = this.weight, wF = Math.max(0, w), wB = Math.max(0, -w);
         const drive = input.drive ? 1 : 0;
         const leanMax = SP.leanMax * (1 + 0.15 * drive);
         let leanT;
@@ -493,8 +497,8 @@
         this.pumpT = this.pumpT * Math.exp(-dt * 2.5) + Math.abs(this.leanV) * dt;
         const pump = clamp(this.pumpT, 0, 1.2) * Math.min(1, this.slope * 1.6) * 1.1;
         // --- planing drag along the board (driving = knees bent, slightly more wetted area)
-        const trim = 1 + 0.12 * drive;
-        const dragF = -(SP.cdQ * trim * vf * Math.abs(vf) + SP.cdL * trim * vf) - (Math.abs(vf) < 2.2 ? 0.8 * vf : 0);
+        const trim = (1 + 0.12 * drive) * (1 - 0.14 * wF) * (1 + 0.7 * wB);
+        const dragF = -(SP.cdQ * trim * vf * Math.abs(vf) + SP.cdL * trim * vf) - (Math.abs(vf) < 2.2 ? 0.8 * vf : 0) - wB * 0.15 * vf + wF * 0.35 * Math.min(1, this.slope * 2) * Math.sign(vf || 1);
         const railS = Math.sin(Math.abs(this.lean));
         // --- lateral grip (compressing = more load through the fins)
         // on a steep face the rider sets the uphill rail without thinking about it
