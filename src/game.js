@@ -390,7 +390,7 @@
     if (surfer.state === 'ride' && bw) {
       r.t += dt; r.maxSpeed = Math.max(r.maxSpeed, surfer.speed); r.maxG = Math.max(r.maxG, surfer.gn / 9.81); r.dist += surfer.speed * dt;
       const u = bw.d / bw.wf;
-      const p = S.profileParams(bw.H, bw.wave.colL[bw.col], bw.r, bw.age, bw.Hw, bw.wave.colTi[bw.col]);
+      const p = S.profileParams(bw.H, bw.wave.colL[bw.col], bw.r, bw.age, bw.Hw, bw.wave.colTi[bw.col], bw.wave.colSE[bw.col]);
       const tImp = bw.wave.colTi[bw.col], tTube = tImp * S.TUBE_PH;
       if (bw.age >= 0) {
         // once a section has broken, only the face under the lip is rideable: up on the

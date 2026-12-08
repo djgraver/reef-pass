@@ -1,4 +1,4 @@
-# Reef Pass (v11)
+# Reef Pass (v12)
 
 A physics-first surfing game in the browser. A left-hand reef pass off a small island: pick a wave from the set, get planked into position, paddle in, and carve to the channel.
 
@@ -22,6 +22,7 @@ Edit files in `src/`, then run `python3 build.py` to regenerate `index.html`. `p
 `tests/` holds offline Node checks (`sweep4.js` break timing, `ride_test.js` autopilot ride) and a Playwright driver (`play.js`).
 
 ## Versions
+- **v12**: the open face and the barrel read as one wave: how far the crest has stood up is blended along the crest through the break point (so the shoulder next to the curl stands up too and the face shape no longer steps there); at the barrel mouth the real water surface shows through instead of a second, differently shaded copy of the face, which fades in only deeper in the tube; smaller heightfield tuck under the lip.
 - **v11**: the open face is shaded like the barrel (same palette, light coming through the thin water near the top, water streaming up the face in flowing streaks, softer lighting); the barrel is lighter and more see-through (brighter ceiling and back wall, sunlight scattering through the curling sheet).
 - **v10**: elbows bend the right way (back, out and down); the arms follow the turn (lead hand reaches into it, back arm swings the other way, both lift as the rail loads) without affecting balance; the barrel grows out of the open face as one wave: the lip throw is limited to grow over ~8 m along the crest from the unbroken shoulder (a tapered mouth instead of a cut), and the lit face glow carries on into the pitching section.
 - **v9**: board-relative controls: Left/Right roll onto that rail and turn the board to its own left/right while held; Up paddles (prone) or puts weight forward to nose down (a little more speed); Down puts weight on the tail to stall for the barrel. The lip now starts thin, flies out nearly level and only then falls (ballistic), landing after ~1.7 lip-fall times instead of 1. New key tests use the board-relative keys (`keys=2|3`, `hold=up|down`).

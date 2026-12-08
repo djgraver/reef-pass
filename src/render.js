@@ -470,7 +470,7 @@
           const H = w.colH[c]; const Hw = w.colHw[c];
           if (H < 0.02 && Hw < 0.05) continue;
           const zc = w.colZ[c], L = w.colL[c], age = w.colAge[c], r = w.colR[c];
-          const p = S.profileParams(H, L, r, age, Hw, w.colTi[c]);
+          const p = S.profileParams(H, L, r, age, Hw, w.colTi[c], w.colSE[c]);
           const nz = Math.max(0.3, w.colDz[c]);
           const zA = zc - p.wb / nz, zB = zc + p.wf / nz;
           let j = zRowIndex(zA);
@@ -481,7 +481,7 @@
             const d = (zRows[j] - zc) * nz;
             let e = S.shape(d, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p, p.ov);
             // under the breaking-crest mesh: tuck the heightfield's crest inside it
-            if (broken && age < tCrest) e *= 1 - 0.1 * sstep(0, 0.3, age) * (1 - sstep(tCrest * 0.75, tCrest, age)) * sstep(-p.wb * 0.2, -p.wb * 0.05, d) * (1 - sstep(p.wf * 0.5, p.wf * 0.75, d)); // smooth in time and space: no steps between columns
+            if (broken && age < tCrest) e *= 1 - 0.04 * sstep(0, 0.3, age) * (1 - sstep(tCrest * 0.75, tCrest, age)) * sstep(-p.wb * 0.2, -p.wb * 0.05, d) * (1 - sstep(p.wf * 0.5, p.wf * 0.75, d)); // smooth in time and space: no steps between columns
             const k = j * NX + i;
             eta[k] += e;
             if (H > 0.3) face[k] = Math.max(face[k], d > 0 ? e / H : 0.75 * e / H);
@@ -577,7 +577,7 @@
           const ph = age / tImp; // 0 = starts to pitch, 1 = lip lands, >1 barrel closing
           let dLand = 0, lipW = 0, lipY = 0;
           if (ph < COLL && Hb > 0.6) {
-            const prof = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c]);
+            const prof = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c], w.colSE[c]);
             const sh = (d) => S.shape(d, H, prof.wb, prof.wf, prof.n, prof.nb, prof.cc, prof.p, prof.ov);
             // funnel: the barrel is biggest at the curl and narrows slowly down the whitewater behind it
             const fun = 1 - 0.4 * sstep(TUBE - 1.5, COLL, ph);
@@ -600,10 +600,10 @@
             // face point at a given height (the face is monotonic: invert by bisection)
             const faceAt = (yy) => { let a = 0, b = d0; for (let it = 0; it < 18; it++) { const m = (a + b) / 2; if (sh(m) > yy) a = m; else b = m; } return (a + b) / 2; };
             const k0 = (FO + i) * LS;
-            const put = (q2, dd, yy, tt, ink) => {
+            const put = (q2, dd, yy, tt, ink, am) => {
               const k = k0 + q2;
               lp[k * 3] = x + nx * dd; lp[k * 3 + 1] = yy; lp[k * 3 + 2] = zc + nz * dd;
-              la[k] = sstep(0.02, 0.15, ph) * (1 - sstep(COLL - 0.7, COLL, ph)) * shoal; // first pinch of the lip = just the steepening face
+              la[k] = sstep(0.02, 0.15, ph) * (1 - sstep(COLL - 0.7, COLL, ph)) * shoal * (am === undefined ? 1 : am); // first pinch of the lip = just the steepening face
               this.lipIn[k] = ink || 0; this.lipT[k] = tt; this.lipY[k] = clamp(yy / Math.max(0.5, Hv), 0, 1.2);
             };
             // outer surface: back root -> top -> outside of the lip -> tip
@@ -651,7 +651,10 @@
               // tube, so the curve of the oval reads instead of a flat dark slab
               const cover = sstep(0.15, 0.8, q) * (1 - settle);
               const ink = u > 0.4 ? cover : cover * 0.8 * Math.pow(sstep(0.15, 1.0, u / 0.4), 1.5);
-              put(LM - 1 + m, dd, Math.max(yy, 0.02), tt, ink);
+              // near the mouth the open face IS the face inside the barrel: let the water
+              // surface show through there (no second, differently shaded copy of the face)
+              const am = u > 0.4 ? 1 : lerp(sstep(0.35, 0.95, q), 1, sstep(0.6, 1.0, u / 0.4));
+              put(LM - 1 + m, dd, Math.max(yy, 0.02), tt, ink, am);
             }
             // landing: the curtain hits the flat in front of the wave; spray shoots out low
             // and forward, and a churning foamball fills the back of the tube
@@ -675,7 +678,7 @@
           }
           // ---- rolling whitewater wall
           if (Hw > 0.12) {
-            const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c]);
+            const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c], w.colSE[c]);
             const grow = clamp((age - tImp * (S.TUBE_PH - 0.4)) / (tImp * 1.3), 0, 1); // swallows the barrel as it collapses
             const under = lipW > 0 && ph < S.COLL_PH - 0.8; // the foam rolls inside the barrel, spilling out of its mouth
             const top = (under ? Math.min(Hw, 0.6 * lipY) : Math.min(Hw * 1.05, Hb * 0.95)) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));

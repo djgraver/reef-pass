@@ -149,7 +149,7 @@
       this.colDx = new Float32Array(n); this.colDz = new Float32Array(n).fill(1);
       this.colOk = new Uint8Array(n).fill(1);
       this.colH_d = new Float32Array(n); this.colL = new Float32Array(n); this.colC = new Float32Array(n);
-      this.colR = new Float32Array(n);
+      this.colR = new Float32Array(n); this.colSE = new Float32Array(n);
       this.zx = new Float32Array(n); this.znew = new Float32Array(n); this.flux = new Float32Array(n + 1);
       this.breakT = new Float32Array(n).fill(-1);
       const cg0 = cgOf(depth(0, z0));
@@ -253,7 +253,15 @@
         const cc = cOf(h);
         this.colH_d[c] = h; this.colC[c] = cc; this.colL[c] = cc * T_SWELL;
         this.colR[c] = clamp(this.colH[c] / (0.88 * h), 0, 1);
+        const sr = sstep(0.40, 1.0, this.colR[c]), a = this.colAge[c];
+        this.colSE[c] = a < 0 ? sr : lerp(sr, 1, sstep(0, 0.3, a));
       }
+      // one wave, not two: how far the crest has stood up may only change gradually along
+      // it (~0.06 per metre), so the shoulder next to the curl stands up steeply too and
+      // the face shape flows through the break point instead of stepping at it
+      const G = 0.06, se = this.colSE;
+      for (let c = 1; c < NCOL; c++) if (this.colOk[c] && this.colOk[c - 1]) se[c] = Math.max(se[c], se[c - 1] - G);
+      for (let c = NCOL - 2; c >= 0; c--) if (this.colOk[c] && this.colOk[c + 1]) se[c] = Math.max(se[c], se[c + 1] - G);
     }
   }
 
@@ -268,7 +276,7 @@
     const plunge = clamp((xi - 0.2) / 0.6, 0.3, 1);
     return Math.sqrt(2 * 0.9 * Math.max(0.3, Hb) / 9.81) * (0.9 + 0.3 * plunge);
   }
-  function profileParams(H, L, r, age, Hw, ti) {
+  function profileParams(H, L, r, age, Hw, ti, seIn) {
     // r = H / (gamma*h): 1 at breaking.  A swell is a smooth, symmetric-ish hump.  As it
     // shoals it stands up: the back shortens and the FRONT becomes concave, steepest
     // just under the crest and curving out gently into the trough (the surfable face),
@@ -278,7 +286,7 @@
     const s = sstep(0.40, 1.0, r);
     const wb = 0.24 * L * (1 - 0.35 * s);
     // continuous through the break: a breaking column finishes standing up (s -> 1)
-    const sEff = age < 0 ? s : lerp(s, 1, sstep(0, 0.3, age));
+    const sEff = seIn !== undefined ? seIn : age < 0 ? s : lerp(s, 1, sstep(0, 0.3, age));
     const n = 2 + 2.0 * sEff, nb = 2 + 1.2 * sEff;
     let wf = Math.max(2.0 * H, wb * (1 - 0.8 * sEff));
     let cc = sstep(0.35, 0.9, sEff); // how concave the face is (0 = swell hump)
@@ -373,8 +381,8 @@
         // evaluate each neighbouring column's own profile and blend the heights, so the
         // surface is continuous across columns and through each column's break
         const H0c = wv.colH[c0], H1c = wv.colH[c0 + 1];
-        const p0 = profileParams(H0c, L, wv.colR[c0], wv.colAge[c0], wv.colHw[c0], wv.colTi[c0]);
-        const p1 = profileParams(H1c, wv.colL[c0 + 1], wv.colR[c0 + 1], wv.colAge[c0 + 1], wv.colHw[c0 + 1], wv.colTi[c0 + 1]);
+        const p0 = profileParams(H0c, L, wv.colR[c0], wv.colAge[c0], wv.colHw[c0], wv.colTi[c0], wv.colSE[c0]);
+        const p1 = profileParams(H1c, wv.colL[c0 + 1], wv.colR[c0 + 1], wv.colAge[c0 + 1], wv.colHw[c0 + 1], wv.colTi[c0 + 1], wv.colSE[c0 + 1]);
         const e = shape(d, H0c, p0.wb, p0.wf, p0.n, p0.nb, p0.cc, p0.p, p0.ov) * (1 - t) + shape(d, H1c, p1.wb, p1.wf, p1.n, p1.nb, p1.cc, p1.p, p1.ov) * t;
         const H = H0c + (H1c - H0c) * t;
         const age = t < 0.5 ? wv.colAge[c0] : wv.colAge[c0 + 1];
