@@ -1,4 +1,4 @@
-# Reef Pass (v12)
+# Reef Pass (v13)
 
 A physics-first surfing game in the browser. A left-hand reef pass off a small island: pick a wave from the set, get planked into position, paddle in, and carve to the channel.
 
@@ -22,6 +22,7 @@ Edit files in `src/`, then run `python3 build.py` to regenerate `index.html`. `p
 `tests/` holds offline Node checks (`sweep4.js` break timing, `ride_test.js` autopilot ride) and a Playwright driver (`play.js`).
 
 ## Versions
+- **v13**: swell size control in the lineup (−/+, 6–50 ft sets). The reef as drawn closes out above ~20 ft (flat offshore shelf), so for bigger swells the water depth over the whole reef scales with the swell (Froude scaling): every size breaks at the same peak and peels the same way, just bigger and faster; the shoaling gain is recalibrated so 50 ft sets break at ~50 ft. Wider face: the water ramps up from ~2.8 wave heights in front of the crest and the lip lands on the lower face (the throw is now independent of the face width). After a wipeout (and after kicking out) the rider sits on the board.
 - **v12**: the open face and the barrel read as one wave: how far the crest has stood up is blended along the crest through the break point (so the shoulder next to the curl stands up too and the face shape no longer steps there); at the barrel mouth the real water surface shows through instead of a second, differently shaded copy of the face, which fades in only deeper in the tube; smaller heightfield tuck under the lip.
 - **v11**: the open face is shaded like the barrel (same palette, light coming through the thin water near the top, water streaming up the face in flowing streaks, softer lighting); the barrel is lighter and more see-through (brighter ceiling and back wall, sunlight scattering through the curling sheet).
 - **v10**: elbows bend the right way (back, out and down); the arms follow the turn (lead hand reaches into it, back arm swings the other way, both lift as the rail loads) without affecting balance; the barrel grows out of the open face as one wave: the lip throw is limited to grow over ~8 m along the crest from the unbroken shoulder (a tapered mouth instead of a cut), and the lit face glow carries on into the pitching section.

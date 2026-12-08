@@ -106,11 +106,21 @@
   const GW = ((GX1 - GX0) / GD) | 0, GH = ((GZ1 - GZ0) / GD) | 0;
   const depthGrid = new Float32Array(GW * GH);
   const cGrid = new Float32Array(GW * GH);
-  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
-    const h = depthRaw(GX0 + i * GD, GZ0 + j * GD);
-    depthGrid[j * GW + i] = h;
-    cGrid[j * GW + i] = cOf(Math.max(h, 0.1));
+  const rawGrid = new Float32Array(GW * GH);
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) rawGrid[j * GW + i] = depthRaw(GX0 + i * GD, GZ0 + j * GD);
+  // Swell size vs reef: with the reef as drawn, sets above ~20 ft would break on the flat
+  // offshore shelf all at once (a close-out).  Real big-wave reefs are bigger reefs, so for
+  // big swells the water depth over the whole reef scales with the swell (Froude scaling:
+  // every wave breaks in the same places and peels the same way, just bigger and faster).
+  let depthScale = 1;
+  function setDepthScale(sc) {
+    depthScale = sc;
+    for (let k = 0; k < rawGrid.length; k++) {
+      const h0 = rawGrid[k], h = h0 > 0 ? Math.min(79, h0 * sc) : h0;
+      depthGrid[k] = h; cGrid[k] = cOf(Math.max(h, 0.1));
+    }
   }
+  setDepthScale(1);
   function sampleGrid(G, x, z) {
     let fx = (x - GX0) / GD, fz = (z - GZ0) / GD;
     fx = clamp(fx, 0, GW - 1.001); fz = clamp(fz, 0, GH - 1.001);
@@ -292,9 +302,10 @@
     let cc = sstep(0.35, 0.9, sEff); // how concave the face is (0 = swell hump)
     let p = 2.6;
     const coll = age < 0 ? 0 : sstep(TUBE_PH - 0.4, COLL_PH, age / (ti || 0.9));
-    let ov = 0.6 * sstep(0.55, 1.0, sEff) * (1 - coll);
-    // standing up into an oval: the face narrows to ~1.6 wave heights as it goes hollow
-    wf = lerp(wf, Math.max(1.6 * H, 0.9 * wf * (1 - 0.35 * 1)), ov / 0.6 * 0.8);
+    let ov = 0.85 * sstep(0.55, 1.0, sEff) * (1 - coll);
+    // a wide face: the water starts ramping up well ahead of where the lip lands (~1.8H
+    // out), so the lip lands on the lower face, not on the flat in front of it
+    wf = Math.max(wf, (2.0 + 0.8 * sstep(0.4, 1.0, sEff)) * H);
     if (coll > 0) {
       // the tube has gone: the face relaxes; the foam bore in front takes over
       wf = lerp(wf, 1.4 * H + 0.6, coll); p = lerp(2.6, 1.8, coll);
@@ -307,12 +318,12 @@
     const hump = Math.pow(1 - u, n) * (1 + n * u);
     if (!cc) return H * hump;
     // concave face with a rounded crest (no kink where it meets the back)
-    const e = 0.07 - 0.045 * Math.min(1, (ov || 0) / 0.6), us = Math.min(1, (Math.sqrt(u * u + e * e) - e) / (Math.sqrt(1 + e * e) - e));
+    const e = 0.07 - 0.05 * Math.min(1, (ov || 0) / 0.85), us = Math.min(1, (Math.sqrt(u * u + e * e) - e) / (Math.sqrt(1 + e * e) - e));
     let conc = Math.pow(1 - us, pc || 2.2);
     if (ov) {
       // quarter ellipse: flat at the trough, standing up toward the top (capped short of
       // vertical so the heightfield and the rider's slope stay finite)
-      const E0 = 0.03, ue = E0 + (1 - E0) * us, k = 1 - ue;
+      const E0 = 0.02, ue = E0 + (1 - E0) * us, k = 1 - ue;
       const ell = (1 - Math.sqrt(Math.max(0, 1 - k * k))) / (1 - Math.sqrt(1 - (1 - E0) * (1 - E0)));
       conc = lerp(conc, ell, ov);
     }
@@ -403,6 +414,7 @@
   // empirical gain from offshore H0 to height at breaking on this reef (calibrated by test)
   let BREAK_GAIN = 1.45;
   function setBreakGain(v) { BREAK_GAIN = v; }
+  function getBreakGain() { return BREAK_GAIN; }
 
   function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -556,7 +568,7 @@
 
   root.SurfPhys = {
     g, T_SWELL, L0, C_DEEP, cOf, cgOf, depth, depthRaw, celerity, REEF, reefEdgeZ, beachZ,
-    Wave, Ocean, Surfer, SP, profileParams, shape, tImpOf, TUBE_PH, COLL_PH, COLX0, NCOL, setBreakGain, clamp, lerp, sstep, mulberry,
+    Wave, Ocean, Surfer, SP, profileParams, shape, tImpOf, TUBE_PH, COLL_PH, COLX0, NCOL, setBreakGain, getBreakGain, setDepthScale, getDepthScale: () => depthScale, clamp, lerp, sstep, mulberry,
     grid: { GX0, GZ0, GW, GH, GD, depthGrid },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

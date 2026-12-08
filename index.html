@@ -68,7 +68,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 <div id="lineupPanel" class="panel">
   <h2 class="px">Incoming</h2>
   <ul id="waveList"></ul>
-  <div class="hint"><kbd>↑</kbd><kbd>↓</kbd> pick a wave · <kbd>Space</kbd> go · <kbd>←</kbd><kbd>→</kbd> takeoff spot: <b id="takeSpot"></b> · hold <kbd>T</kbd> to fast-forward the lull</div>
+  <div class="hint"><kbd>↑</kbd><kbd>↓</kbd> pick a wave · <kbd>Space</kbd> go · <kbd>←</kbd><kbd>→</kbd> takeoff spot: <b id="takeSpot"></b> · hold <kbd>T</kbd> to fast-forward the lull<br><kbd>−</kbd><kbd>+</kbd> swell size: <b id="setSize"></b> sets (6–50 ft)</div>
 </div>
 <canvas id="mini" width="180" height="310"></canvas>
 <div id="msg"></div><div id="prompt"></div><div id="popups"></div><div id="tube">IN THE BARREL</div>
@@ -82,7 +82,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <p>The controls are relative to the board, like standing on it. <kbd>←</kbd> / <kbd>→</kbd> roll the rider onto that rail and the board turns to its own left or right for as long as you hold it, with the lag of a real body; the physics sets the radius (lean, speed, grip). On this left, going down the line, <kbd>←</kbd> turns you up the face and <kbd>→</kbd> turns you down it.</p>
   <p><kbd>↑</kbd> paddles (prone) or puts your weight forward to nose the board down for a little more speed. <kbd>↓</kbd> puts weight on the tail to slow down and stall into the barrel. Both are subtle.</p>
   <h3>Keys</h3>
-  <p><kbd>←</kbd><kbd>→</kbd> turn the board (paddling: angle the takeoff) · <kbd>↑</kbd> paddle hard / weight forward · <kbd>↓</kbd> weight back (stall) · hold <kbd>Space</kbd> drive (knees bent: more grip, tighter rail, speed out of loaded turns; while paddling: paddle hard / pop up) · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
+  <p><kbd>←</kbd><kbd>→</kbd> turn the board (paddling: angle the takeoff) · <kbd>↑</kbd> paddle hard / weight forward · <kbd>↓</kbd> weight back (stall) · hold <kbd>Space</kbd> drive (knees bent: more grip, tighter rail, speed out of loaded turns; while paddling: paddle hard / pop up) · <kbd>−</kbd><kbd>+</kbd> swell size, 6–50 ft (in the lineup) · <kbd>C</kbd> camera · <kbd>G</kbd> stance · <kbd>O</kbd> auto pop-up · <kbd>[</kbd><kbd>]</kbd> pixel size · <kbd>P</kbd> pause · <kbd>H</kbd> this panel</p>
 </div>
 <div id="title"><div class="card panel">
   <h1>Reef Pass</h1>
@@ -97,7 +97,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <button id="startBtn">Paddle out</button>
 </div></div>
 <div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⤓</button></div></div>
-<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v12</div><div id="stats"></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v13</div><div id="stats"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 // ============================================================================
@@ -208,11 +208,21 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   const GW = ((GX1 - GX0) / GD) | 0, GH = ((GZ1 - GZ0) / GD) | 0;
   const depthGrid = new Float32Array(GW * GH);
   const cGrid = new Float32Array(GW * GH);
-  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
-    const h = depthRaw(GX0 + i * GD, GZ0 + j * GD);
-    depthGrid[j * GW + i] = h;
-    cGrid[j * GW + i] = cOf(Math.max(h, 0.1));
+  const rawGrid = new Float32Array(GW * GH);
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) rawGrid[j * GW + i] = depthRaw(GX0 + i * GD, GZ0 + j * GD);
+  // Swell size vs reef: with the reef as drawn, sets above ~20 ft would break on the flat
+  // offshore shelf all at once (a close-out).  Real big-wave reefs are bigger reefs, so for
+  // big swells the water depth over the whole reef scales with the swell (Froude scaling:
+  // every wave breaks in the same places and peels the same way, just bigger and faster).
+  let depthScale = 1;
+  function setDepthScale(sc) {
+    depthScale = sc;
+    for (let k = 0; k < rawGrid.length; k++) {
+      const h0 = rawGrid[k], h = h0 > 0 ? Math.min(79, h0 * sc) : h0;
+      depthGrid[k] = h; cGrid[k] = cOf(Math.max(h, 0.1));
+    }
   }
+  setDepthScale(1);
   function sampleGrid(G, x, z) {
     let fx = (x - GX0) / GD, fz = (z - GZ0) / GD;
     fx = clamp(fx, 0, GW - 1.001); fz = clamp(fz, 0, GH - 1.001);
@@ -394,9 +404,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     let cc = sstep(0.35, 0.9, sEff); // how concave the face is (0 = swell hump)
     let p = 2.6;
     const coll = age < 0 ? 0 : sstep(TUBE_PH - 0.4, COLL_PH, age / (ti || 0.9));
-    let ov = 0.6 * sstep(0.55, 1.0, sEff) * (1 - coll);
-    // standing up into an oval: the face narrows to ~1.6 wave heights as it goes hollow
-    wf = lerp(wf, Math.max(1.6 * H, 0.9 * wf * (1 - 0.35 * 1)), ov / 0.6 * 0.8);
+    let ov = 0.85 * sstep(0.55, 1.0, sEff) * (1 - coll);
+    // a wide face: the water starts ramping up well ahead of where the lip lands (~1.8H
+    // out), so the lip lands on the lower face, not on the flat in front of it
+    wf = Math.max(wf, (2.0 + 0.8 * sstep(0.4, 1.0, sEff)) * H);
     if (coll > 0) {
       // the tube has gone: the face relaxes; the foam bore in front takes over
       wf = lerp(wf, 1.4 * H + 0.6, coll); p = lerp(2.6, 1.8, coll);
@@ -409,12 +420,12 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     const hump = Math.pow(1 - u, n) * (1 + n * u);
     if (!cc) return H * hump;
     // concave face with a rounded crest (no kink where it meets the back)
-    const e = 0.07 - 0.045 * Math.min(1, (ov || 0) / 0.6), us = Math.min(1, (Math.sqrt(u * u + e * e) - e) / (Math.sqrt(1 + e * e) - e));
+    const e = 0.07 - 0.05 * Math.min(1, (ov || 0) / 0.85), us = Math.min(1, (Math.sqrt(u * u + e * e) - e) / (Math.sqrt(1 + e * e) - e));
     let conc = Math.pow(1 - us, pc || 2.2);
     if (ov) {
       // quarter ellipse: flat at the trough, standing up toward the top (capped short of
       // vertical so the heightfield and the rider's slope stay finite)
-      const E0 = 0.03, ue = E0 + (1 - E0) * us, k = 1 - ue;
+      const E0 = 0.02, ue = E0 + (1 - E0) * us, k = 1 - ue;
       const ell = (1 - Math.sqrt(Math.max(0, 1 - k * k))) / (1 - Math.sqrt(1 - (1 - E0) * (1 - E0)));
       conc = lerp(conc, ell, ov);
     }
@@ -505,6 +516,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   // empirical gain from offshore H0 to height at breaking on this reef (calibrated by test)
   let BREAK_GAIN = 1.45;
   function setBreakGain(v) { BREAK_GAIN = v; }
+  function getBreakGain() { return BREAK_GAIN; }
 
   function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -658,7 +670,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 
   root.SurfPhys = {
     g, T_SWELL, L0, C_DEEP, cOf, cgOf, depth, depthRaw, celerity, REEF, reefEdgeZ, beachZ,
-    Wave, Ocean, Surfer, SP, profileParams, shape, tImpOf, TUBE_PH, COLL_PH, COLX0, NCOL, setBreakGain, clamp, lerp, sstep, mulberry,
+    Wave, Ocean, Surfer, SP, profileParams, shape, tImpOf, TUBE_PH, COLL_PH, COLX0, NCOL, setBreakGain, getBreakGain, setDepthScale, getDepthScale: () => depthScale, clamp, lerp, sstep, mulberry,
     grid: { GX0, GZ0, GW, GH, GD, depthGrid },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1254,7 +1266,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             const LIPF = 1.7, q = qS[i];
             // barrel width: the lip lands on the lower face / trough, ~3/4 of the way across the face
             // a heavy reef wave throws its lip right out past the bottom of the face
-            const W = clamp(1.05 * prof.wf - 0.1 * Hb, 1.0 * Hb, 2.2 * Hb) * (0.85 + 0.25 * plunge) * fun;
+            const W = Hb * 1.6 * (0.85 + 0.25 * plunge) * fun; // lands on the lower face (the face ramps up from ~2.8H out)
             const settle = 0.5 * sstep(COLL - 1.2, COLL, ph); // the barrel holds over the whitewater, then sinks into the bore at the end
             const dT = 0.06 * Hb + 0.14 * Hb * q, yT = Hv * (1 + 0.10 * q) * (1 - 0.5 * settle);
             const out = q * (1.2 - 0.2 * q), dTip = dT + W * out, yTip = Math.max(Math.max(0, sh(dTip)) + 0.02, yT * (1 - q * q));
@@ -1262,7 +1274,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             dLand = dT + W; lipW = W; lipY = yT;
             const th0 = Hb * (0.04 + 0.22 * q), th1 = 0.05 + 0.04 * Hb;
             const db = -prof.wb * 0.10, yb = sh(db);
-            const d0 = Math.max(dT + 0.3, prof.wf * 0.7), y0 = sh(d0);
+            const d0 = Math.max(dT + 0.3, Math.min(prof.wf * 0.7, dT + W * Math.max(0.35, out) * 0.97)), y0 = sh(d0); // face root: where the curtain meets the face
             // face point at a given height (the face is monotonic: invert by bisection)
             const faceAt = (yy) => { let a = 0, b = d0; for (let it = 0; it < 18; it++) { const m = (a + b) / 2; if (sh(m) > yy) a = m; else b = m; } return (a + b) / 2; };
             const k0 = (FO + i) * LS;
@@ -1466,19 +1478,34 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   // ---------------------------------------------------------------- break-line prediction
   // Dry-run two reference swells so we know where each column breaks (by size).
   const XT0 = -10, XT1 = 60;
-  const breakTable = [];
-  const BT_H = [0.6, 1.2, 1.8, 2.3, 2.8];
-  for (const H0 of BT_H) {
-    const w = new S.Wave(H0, ocean.spawnZ); const zb = new Float32Array(XT1 - XT0 + 1).fill(NaN);
-    for (let t = 0; t < 110; t += 1 / 15) {
-      w.step(1 / 15);
-      for (let x = XT0; x <= XT1; x++) { const c = x - S.COLX0; if (isNaN(zb[x - XT0]) && w.colAge[c] >= 0) zb[x - XT0] = w.colZ[c]; }
-      if (w.dead) break;
+  let breakTable = [], BT_H = [], lastBreak = [];
+  const BT_H0 = [0.6, 1.2, 1.8, 2.3, 2.8];
+  function rebuildBreakTable() {
+    const sc = S.getDepthScale(); breakTable = []; BT_H = BT_H0.map(h => h * sc);
+    for (const H0 of BT_H) {
+      const w = new S.Wave(H0, ocean.spawnZ); const zb = new Float32Array(XT1 - XT0 + 1).fill(NaN);
+      for (let t = 0; t < 110; t += 1 / 15) {
+        w.step(1 / 15);
+        for (let x = XT0; x <= XT1; x++) { const c = x - S.COLX0; if (isNaN(zb[x - XT0]) && w.colAge[c] >= 0) zb[x - XT0] = w.colZ[c]; }
+        if (w.dead) break;
+      }
+      breakTable.push({ H0, zb });
     }
-    breakTable.push({ H0, zb });
+    // last column of the reef that breaks for each reference swell (the channel starts after it)
+    lastBreak = breakTable.map(bt => { let L = XT0; for (let x = XT0; x <= XT1; x++) if (!isNaN(bt.zb[x - XT0])) L = x; return L; });
   }
-  // last column of the reef that breaks for each reference swell (the channel starts after it)
-  const lastBreak = breakTable.map(bt => { let L = XT0; for (let x = XT0; x <= XT1; x++) if (!isNaN(bt.zb[x - XT0])) L = x; return L; });
+  rebuildBreakTable();
+  // set size (face height of the biggest set waves, ft).  Above the reef's natural size the
+  // reef scales with the swell (see setDepthScale in physics).
+  const SET_FT = [6, 8, 10, 12, 15, 18, 20, 25, 30, 35, 40, 45, 50];
+  function setSetSize(ft) {
+    G.setFt = ft; const Hs = ft / 3.28;
+    const sc = Math.max(1, Hs / 4.5); S.setDepthScale(sc);
+    S.setBreakGain(1.45 * Math.max(0.6, 1 - 0.1 * (sc - 1))); // deeper reef = less shoaling before the break
+    ocean.H_SET = Hs; ocean.queue = []; ocean.planSchedule();
+    ocean.waves = []; ocean.nextSpawn = 0; ocean.prewarm(45);
+    rebuildBreakTable();
+  }
   function btIndex(H0) { let j = 0; while (j < BT_H.length - 2 && H0 > BT_H[j + 1]) j++; return { j, t: clamp((H0 - BT_H[j]) / (BT_H[j + 1] - BT_H[j]), 0, 1.3) }; }
   function channelX(H0) { const { j, t } = btIndex(H0); return lerp(lastBreak[j], lastBreak[j + 1], t) + 2; }
   function breakZ(x, H0) {
@@ -1603,7 +1630,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   const G = {
     mode: 'title', cam: 'follow', stance: -1, // -1 goofy (frontside on this left), +1 regular
     assist: true, sel: 0, takeX: 20, wave: null, msg: '', msgT: 0, timeScale: 1, paused: false,
-    summary: null, wipe: null, ride: null, popups: [], best: null, rides: 0,
+    summary: null, wipe: null, ride: null, popups: [], best: null, rides: 0, setFt: 15,
   };
   const keys = {};
   const LINEUP = { x: 18, z: -82 };
@@ -1619,7 +1646,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       .sort((a, b) => b.colZ[c] - a.colZ[c]);
   }
   function waveLabel(w) {
-    const Hb = w.H0 * 1.45; const ft = Hb * 3.28;
+    const Hb = w.H0 * S.getBreakGain(); const ft = Hb * 3.28;
     return { Hb, ft, set: w.isSet ? `Set wave ${w.setIdx}/${w.setN}` : 'Lull wave', eta: Math.max(0, etaAt(breakZ(G.takeX, w.H0)) - etaAt(w.colZ[G.takeX - S.COLX0])) };
   }
   function goWave(w) {
@@ -1648,6 +1675,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     G.summary = r; G.mode = 'summary'; G.summaryT = 0; G.rides++;
     if (!G.best || r.score > G.best.score) G.best = r;
   }
+  function sitDown() {
+    surfer.state = 'sit'; surfer.stateT = 0; surfer.lean = 0; surfer.leanV = 0; surfer.yawRate = 0; surfer.paddling = false;
+    surfer.vx *= 0.3; surfer.vz *= 0.3;
+  }
   function wipeout(reason) {
     if (G.mode === 'wipeout') return;
     G.mode = 'wipeout'; G.wipe = { t: 0, reason,
@@ -1669,6 +1700,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     if (k === 'p' || k === 'escape') G.paused = !G.paused;
     if (k === '[' || k === ']') { rend.px = clamp(rend.px + (k === ']' ? 1 : -1), 1, 6); rend.resize(); flash('Pixel size ' + rend.px, 1); }
     if (k === 'h') $('help').classList.toggle('show');
+    if ((G.mode === 'lineup' || G.mode === 'title') && (k === '-' || k === '_' || k === '=' || k === '+')) {
+      const i = SET_FT.indexOf(G.setFt), j = clamp((i < 0 ? 4 : i) + (k === '-' || k === '_' ? -1 : 1), 0, SET_FT.length - 1);
+      if (SET_FT[j] !== G.setFt) { setSetSize(SET_FT[j]); G.sel = 0; flash(`Swell: ${SET_FT[j]} ft sets` + (SET_FT[j] >= 30 ? ' — big-wave reef' : ''), 1.8); }
+    }
     if (G.mode === 'lineup') {
       const list = incomingWaves();
       if (k === 'arrowdown') G.sel = Math.min(G.sel + 1, Math.max(0, list.length - 1));
@@ -1791,7 +1826,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         const eta = dz / Math.max(4, w.colC[c]);
         if (eta < 6.0 || w.dead) { surfer.state = 'paddle'; surfer.stateT = 0; surfer.paddling = true; G.mode = 'paddle'; G.catchT = 0; G.caught = false; }
       }
-      if (mode === 'summary') G.summaryT += dt;
+      if (mode === 'summary') { G.summaryT += dt; if (G.summaryT > 0.8 && surfer.state !== 'sit') sitDown(); } // kicked out: drop down and sit
       return;
     }
     if (mode === 'wipeout') { updateWipeout(dt); return; }
@@ -1845,7 +1880,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         // once a section has broken, only the face under the lip is rideable: up on the
         // breaking crest (or behind it) the lip takes you with it
         if (u < 0.28 && bw.d > -0.5 * bw.wb && bw.age < tTube) wipeout(bw.age < tImp ? 'Went over the falls' : 'Sucked over with the lip');
-        else if (bw.age < tTube && u > 0.15 && bw.d < bw.wf + 0.8) { r.tube += dt; G.inTube = true; }
+        else if (bw.age < tTube && u > 0.15 && u < 0.72) { r.tube += dt; G.inTube = true; }
         else if (bw.age >= tImp && bw.d > -1.2 && bw.d < p.wf + 1.0) {
           if (bw.Hw > 0.9) wipeout(G.inTube ? 'Closed out in the barrel' : 'Swallowed by the whitewater');
           else { // small foam: survivable, but it shoves and destabilises
@@ -1897,7 +1932,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     W.rv.y -= 9.81 * dt; W.rp.addScaledVector(W.rv, dt);
     const er = ocean.eta(W.rp.x, W.rp.z);
     if (W.rp.y < er - 0.3) { W.rp.y = er - 0.3 - Math.min(1.5, (W.t - 0.6) * 0.8); W.rv.set(sample.ux * 0.8, 0, sample.uz * 0.8); W.under = true; }
-    if (W.t > 3.4) { const r = G.ride; if (r) { r.result = W.reason; endRide(W.reason, false); } else toLineup(); }
+    if (W.t > 2.6) {
+      // surfaced: climb back on and sit on the board where it ended up
+      surfer.x = W.bp.x; surfer.z = W.bp.z; surfer.vx = surfer.vz = 0; sitDown();
+      const r = G.ride; if (r) { r.result = W.reason; endRide(W.reason, false); } else toLineup();
+    }
   }
 
   // ---------------------------------------------------------------- avatar pose
@@ -2252,6 +2291,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       G.sel = Math.min(G.sel, Math.max(0, list.length - 1));
       $('waveList').innerHTML = list.length ? list.map((w, i) => { const l = waveLabel(w); return `<li class="${i === G.sel ? 'sel' : ''} ${w.isSet ? 'set' : ''}"><b>${l.ft.toFixed(0)} ft</b> <span>${l.Hb.toFixed(1)} m</span> <em>${l.set}</em> <i>${l.eta.toFixed(0)} s</i></li>`; }).join('') : '<li class="none">Flat spell… hold T to wait</li>';
       $('takeSpot').textContent = G.takeX < 16 ? 'Deep at the peak' : G.takeX < 24 ? 'Peak shoulder' : 'Down the line';
+      $('setSize').textContent = G.setFt + ' ft';
     }
     const riding = m === 'ride' || m === 'popup' || m === 'paddle';
     $('ridePanel').style.display = riding ? 'block' : 'none';
@@ -2321,7 +2361,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  window.__G = G; window.__avatar = avatar; window.__surfer = surfer; window.__ocean = ocean; window.__rend = rend; window.__goWave = goWave; window.__incoming = incomingWaves; window.__keys = keys; window.__start = start;
+  window.__G = G; window.__setSetSize = setSetSize; window.__wipeout = wipeout; window.__avatar = avatar; window.__surfer = surfer; window.__ocean = ocean; window.__rend = rend; window.__goWave = goWave; window.__incoming = incomingWaves; window.__keys = keys; window.__start = start;
 })();
 
 </script>

@@ -17,19 +17,34 @@
   // ---------------------------------------------------------------- break-line prediction
   // Dry-run two reference swells so we know where each column breaks (by size).
   const XT0 = -10, XT1 = 60;
-  const breakTable = [];
-  const BT_H = [0.6, 1.2, 1.8, 2.3, 2.8];
-  for (const H0 of BT_H) {
-    const w = new S.Wave(H0, ocean.spawnZ); const zb = new Float32Array(XT1 - XT0 + 1).fill(NaN);
-    for (let t = 0; t < 110; t += 1 / 15) {
-      w.step(1 / 15);
-      for (let x = XT0; x <= XT1; x++) { const c = x - S.COLX0; if (isNaN(zb[x - XT0]) && w.colAge[c] >= 0) zb[x - XT0] = w.colZ[c]; }
-      if (w.dead) break;
+  let breakTable = [], BT_H = [], lastBreak = [];
+  const BT_H0 = [0.6, 1.2, 1.8, 2.3, 2.8];
+  function rebuildBreakTable() {
+    const sc = S.getDepthScale(); breakTable = []; BT_H = BT_H0.map(h => h * sc);
+    for (const H0 of BT_H) {
+      const w = new S.Wave(H0, ocean.spawnZ); const zb = new Float32Array(XT1 - XT0 + 1).fill(NaN);
+      for (let t = 0; t < 110; t += 1 / 15) {
+        w.step(1 / 15);
+        for (let x = XT0; x <= XT1; x++) { const c = x - S.COLX0; if (isNaN(zb[x - XT0]) && w.colAge[c] >= 0) zb[x - XT0] = w.colZ[c]; }
+        if (w.dead) break;
+      }
+      breakTable.push({ H0, zb });
     }
-    breakTable.push({ H0, zb });
+    // last column of the reef that breaks for each reference swell (the channel starts after it)
+    lastBreak = breakTable.map(bt => { let L = XT0; for (let x = XT0; x <= XT1; x++) if (!isNaN(bt.zb[x - XT0])) L = x; return L; });
   }
-  // last column of the reef that breaks for each reference swell (the channel starts after it)
-  const lastBreak = breakTable.map(bt => { let L = XT0; for (let x = XT0; x <= XT1; x++) if (!isNaN(bt.zb[x - XT0])) L = x; return L; });
+  rebuildBreakTable();
+  // set size (face height of the biggest set waves, ft).  Above the reef's natural size the
+  // reef scales with the swell (see setDepthScale in physics).
+  const SET_FT = [6, 8, 10, 12, 15, 18, 20, 25, 30, 35, 40, 45, 50];
+  function setSetSize(ft) {
+    G.setFt = ft; const Hs = ft / 3.28;
+    const sc = Math.max(1, Hs / 4.5); S.setDepthScale(sc);
+    S.setBreakGain(1.45 * Math.max(0.6, 1 - 0.1 * (sc - 1))); // deeper reef = less shoaling before the break
+    ocean.H_SET = Hs; ocean.queue = []; ocean.planSchedule();
+    ocean.waves = []; ocean.nextSpawn = 0; ocean.prewarm(45);
+    rebuildBreakTable();
+  }
   function btIndex(H0) { let j = 0; while (j < BT_H.length - 2 && H0 > BT_H[j + 1]) j++; return { j, t: clamp((H0 - BT_H[j]) / (BT_H[j + 1] - BT_H[j]), 0, 1.3) }; }
   function channelX(H0) { const { j, t } = btIndex(H0); return lerp(lastBreak[j], lastBreak[j + 1], t) + 2; }
   function breakZ(x, H0) {
@@ -154,7 +169,7 @@
   const G = {
     mode: 'title', cam: 'follow', stance: -1, // -1 goofy (frontside on this left), +1 regular
     assist: true, sel: 0, takeX: 20, wave: null, msg: '', msgT: 0, timeScale: 1, paused: false,
-    summary: null, wipe: null, ride: null, popups: [], best: null, rides: 0,
+    summary: null, wipe: null, ride: null, popups: [], best: null, rides: 0, setFt: 15,
   };
   const keys = {};
   const LINEUP = { x: 18, z: -82 };
@@ -170,7 +185,7 @@
       .sort((a, b) => b.colZ[c] - a.colZ[c]);
   }
   function waveLabel(w) {
-    const Hb = w.H0 * 1.45; const ft = Hb * 3.28;
+    const Hb = w.H0 * S.getBreakGain(); const ft = Hb * 3.28;
     return { Hb, ft, set: w.isSet ? `Set wave ${w.setIdx}/${w.setN}` : 'Lull wave', eta: Math.max(0, etaAt(breakZ(G.takeX, w.H0)) - etaAt(w.colZ[G.takeX - S.COLX0])) };
   }
   function goWave(w) {
@@ -199,6 +214,10 @@
     G.summary = r; G.mode = 'summary'; G.summaryT = 0; G.rides++;
     if (!G.best || r.score > G.best.score) G.best = r;
   }
+  function sitDown() {
+    surfer.state = 'sit'; surfer.stateT = 0; surfer.lean = 0; surfer.leanV = 0; surfer.yawRate = 0; surfer.paddling = false;
+    surfer.vx *= 0.3; surfer.vz *= 0.3;
+  }
   function wipeout(reason) {
     if (G.mode === 'wipeout') return;
     G.mode = 'wipeout'; G.wipe = { t: 0, reason,
@@ -220,6 +239,10 @@
     if (k === 'p' || k === 'escape') G.paused = !G.paused;
     if (k === '[' || k === ']') { rend.px = clamp(rend.px + (k === ']' ? 1 : -1), 1, 6); rend.resize(); flash('Pixel size ' + rend.px, 1); }
     if (k === 'h') $('help').classList.toggle('show');
+    if ((G.mode === 'lineup' || G.mode === 'title') && (k === '-' || k === '_' || k === '=' || k === '+')) {
+      const i = SET_FT.indexOf(G.setFt), j = clamp((i < 0 ? 4 : i) + (k === '-' || k === '_' ? -1 : 1), 0, SET_FT.length - 1);
+      if (SET_FT[j] !== G.setFt) { setSetSize(SET_FT[j]); G.sel = 0; flash(`Swell: ${SET_FT[j]} ft sets` + (SET_FT[j] >= 30 ? ' — big-wave reef' : ''), 1.8); }
+    }
     if (G.mode === 'lineup') {
       const list = incomingWaves();
       if (k === 'arrowdown') G.sel = Math.min(G.sel + 1, Math.max(0, list.length - 1));
@@ -342,7 +365,7 @@
         const eta = dz / Math.max(4, w.colC[c]);
         if (eta < 6.0 || w.dead) { surfer.state = 'paddle'; surfer.stateT = 0; surfer.paddling = true; G.mode = 'paddle'; G.catchT = 0; G.caught = false; }
       }
-      if (mode === 'summary') G.summaryT += dt;
+      if (mode === 'summary') { G.summaryT += dt; if (G.summaryT > 0.8 && surfer.state !== 'sit') sitDown(); } // kicked out: drop down and sit
       return;
     }
     if (mode === 'wipeout') { updateWipeout(dt); return; }
@@ -396,7 +419,7 @@
         // once a section has broken, only the face under the lip is rideable: up on the
         // breaking crest (or behind it) the lip takes you with it
         if (u < 0.28 && bw.d > -0.5 * bw.wb && bw.age < tTube) wipeout(bw.age < tImp ? 'Went over the falls' : 'Sucked over with the lip');
-        else if (bw.age < tTube && u > 0.15 && bw.d < bw.wf + 0.8) { r.tube += dt; G.inTube = true; }
+        else if (bw.age < tTube && u > 0.15 && u < 0.72) { r.tube += dt; G.inTube = true; }
         else if (bw.age >= tImp && bw.d > -1.2 && bw.d < p.wf + 1.0) {
           if (bw.Hw > 0.9) wipeout(G.inTube ? 'Closed out in the barrel' : 'Swallowed by the whitewater');
           else { // small foam: survivable, but it shoves and destabilises
@@ -448,7 +471,11 @@
     W.rv.y -= 9.81 * dt; W.rp.addScaledVector(W.rv, dt);
     const er = ocean.eta(W.rp.x, W.rp.z);
     if (W.rp.y < er - 0.3) { W.rp.y = er - 0.3 - Math.min(1.5, (W.t - 0.6) * 0.8); W.rv.set(sample.ux * 0.8, 0, sample.uz * 0.8); W.under = true; }
-    if (W.t > 3.4) { const r = G.ride; if (r) { r.result = W.reason; endRide(W.reason, false); } else toLineup(); }
+    if (W.t > 2.6) {
+      // surfaced: climb back on and sit on the board where it ended up
+      surfer.x = W.bp.x; surfer.z = W.bp.z; surfer.vx = surfer.vz = 0; sitDown();
+      const r = G.ride; if (r) { r.result = W.reason; endRide(W.reason, false); } else toLineup();
+    }
   }
 
   // ---------------------------------------------------------------- avatar pose
@@ -803,6 +830,7 @@
       G.sel = Math.min(G.sel, Math.max(0, list.length - 1));
       $('waveList').innerHTML = list.length ? list.map((w, i) => { const l = waveLabel(w); return `<li class="${i === G.sel ? 'sel' : ''} ${w.isSet ? 'set' : ''}"><b>${l.ft.toFixed(0)} ft</b> <span>${l.Hb.toFixed(1)} m</span> <em>${l.set}</em> <i>${l.eta.toFixed(0)} s</i></li>`; }).join('') : '<li class="none">Flat spell… hold T to wait</li>';
       $('takeSpot').textContent = G.takeX < 16 ? 'Deep at the peak' : G.takeX < 24 ? 'Peak shoulder' : 'Down the line';
+      $('setSize').textContent = G.setFt + ' ft';
     }
     const riding = m === 'ride' || m === 'popup' || m === 'paddle';
     $('ridePanel').style.display = riding ? 'block' : 'none';
@@ -872,5 +900,5 @@
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  window.__G = G; window.__avatar = avatar; window.__surfer = surfer; window.__ocean = ocean; window.__rend = rend; window.__goWave = goWave; window.__incoming = incomingWaves; window.__keys = keys; window.__start = start;
+  window.__G = G; window.__setSetSize = setSetSize; window.__wipeout = wipeout; window.__avatar = avatar; window.__surfer = surfer; window.__ocean = ocean; window.__rend = rend; window.__goWave = goWave; window.__incoming = incomingWaves; window.__keys = keys; window.__start = start;
 })();

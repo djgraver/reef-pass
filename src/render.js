@@ -588,7 +588,7 @@
             const LIPF = 1.7, q = qS[i];
             // barrel width: the lip lands on the lower face / trough, ~3/4 of the way across the face
             // a heavy reef wave throws its lip right out past the bottom of the face
-            const W = clamp(1.05 * prof.wf - 0.1 * Hb, 1.0 * Hb, 2.2 * Hb) * (0.85 + 0.25 * plunge) * fun;
+            const W = Hb * 1.6 * (0.85 + 0.25 * plunge) * fun; // lands on the lower face (the face ramps up from ~2.8H out)
             const settle = 0.5 * sstep(COLL - 1.2, COLL, ph); // the barrel holds over the whitewater, then sinks into the bore at the end
             const dT = 0.06 * Hb + 0.14 * Hb * q, yT = Hv * (1 + 0.10 * q) * (1 - 0.5 * settle);
             const out = q * (1.2 - 0.2 * q), dTip = dT + W * out, yTip = Math.max(Math.max(0, sh(dTip)) + 0.02, yT * (1 - q * q));
@@ -596,7 +596,7 @@
             dLand = dT + W; lipW = W; lipY = yT;
             const th0 = Hb * (0.04 + 0.22 * q), th1 = 0.05 + 0.04 * Hb;
             const db = -prof.wb * 0.10, yb = sh(db);
-            const d0 = Math.max(dT + 0.3, prof.wf * 0.7), y0 = sh(d0);
+            const d0 = Math.max(dT + 0.3, Math.min(prof.wf * 0.7, dT + W * Math.max(0.35, out) * 0.97)), y0 = sh(d0); // face root: where the curtain meets the face
             // face point at a given height (the face is monotonic: invert by bisection)
             const faceAt = (yy) => { let a = 0, b = d0; for (let it = 0; it < 18; it++) { const m = (a + b) / 2; if (sh(m) > yy) a = m; else b = m; } return (a + b) / 2; };
             const k0 = (FO + i) * LS;

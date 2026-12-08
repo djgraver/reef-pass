@@ -12,6 +12,10 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
   await page.waitForFunction(()=>window.__frames>3,{timeout:120000});
   if(opts.title){ await page.screenshot({path:opts.title}); }
   if(opts.side) await page.evaluate((side)=>{ window.__camOverride=(c,s)=>{ const r=+side; const rx=-s.fz, rz=s.fx; const D=Math.abs(r); const sg=Math.sign(r); c.position.set(s.x+rx*sg*D+s.fx*0.3, s.y+0.3+D*0.25, s.z+rz*sg*D+s.fz*0.3); c.lookAt(s.x+s.fx*0.1, s.y+(s.state==="ride"?0.7:0.15), s.z+s.fz*0.1); }; },opts.side);
+  if(opts.wipe) await page.evaluate(()=>{ const iv=setInterval(()=>{ const G=window.__G; if(G.mode==='ride' && G.ride.t>2){ window.__wipeout('Test wipeout'); clearInterval(iv);} },50); });
+  if(opts.wcam) await page.evaluate((m)=>{ window.__camOverride=(c,s)=>{ const bw=s.info.wave; if(!bw) return; const H=Math.max(2,bw.H)*(+m); const n=[bw.dx,bw.dz], t=[bw.dz,-bw.dx];
+    c.position.set(s.x+n[0]*2.2*H+t[0]*1.2*H, 0.6*H, s.z+n[1]*2.2*H+t[1]*1.2*H); c.lookAt(s.x-t[0]*0.8*H+n[0]*0.4*H, 0.35*H, s.z-t[1]*0.8*H+n[1]*0.4*H); }; },opts.wcam);
+  if(opts.ft) await page.evaluate((ft)=>{ window.__setSetSize(+ft); },opts.ft);
   if(opts.px) await page.evaluate((px)=>{ window.__rend.px=+px; window.__rend.resize(); },opts.px);
   await page.evaluate((o)=>{ window.__start(); window.__G.cam=o.cam||'follow'; if(o.stance) window.__G.stance=+o.stance; if(o.assist==='0') window.__G.assist=false; },opts);
   await page.waitForTimeout(+(o_wait=opts.wait||800));
@@ -61,7 +65,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
       const hit = s<0 ? (st.m==='paddle' && st.pt >= -s-1) : (st.m==='ride' && st.rt>=s);
       if(hit){ if(opts.hide){ await page.evaluate((h)=>{ const R=window.__rend; for(const n of h.split('+')){ if(n==='points')R.points.visible=false; if(n==='lip')R.lipGeo&&(R.scene.children.find(c=>c.geometry===R.lipGeo).visible=false); if(n==='water')R.water.visible=false; } },opts.hide); await page.waitForTimeout(100);} if(opts.crop){ await page.screenshot({path:`${opts.out||'/tmp/p'}_${si}.png`, clip: await page.evaluate(()=>{ const s=window.__surfer, c=window.__rend.camera; const v=new THREE.Vector3(s.x,s.y+0.6,s.z).project(c); const W=innerWidth,H=innerHeight; const x=(v.x+1)/2*W, y=(1-v.y)/2*H; return {x:Math.max(0,Math.min(W-320,x-160)), y:Math.max(0,Math.min(H-240,y-120)), width:320, height:240}; })}); } else await page.screenshot({path:`${opts.out||'/tmp/p'}_${si}.png`}); console.log('shot',si,'rt',st.rt.toFixed(2)); si++; }
     }
-    if(st.m==='summary'){ await page.waitForTimeout(400); await page.screenshot({path:`${opts.out||'/tmp/p'}_sum.png`}); break; }
+    if(st.m==='summary'){ await page.waitForTimeout(+(opts.sumwait||400)); await page.screenshot({path:`${opts.out||'/tmp/p'}_sum.png`}); break; }
     await page.waitForTimeout(60);
   }
   const fin=await page.evaluate(()=>({sum:window.__G.summary&&{r:window.__G.summary.result,t:window.__G.summary.t,turns:window.__G.summary.turns.length},perf:window.__perf}));
