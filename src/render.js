@@ -628,8 +628,11 @@
           // The lip's flight is ballistic: out ~ q, down ~ q^2; its tip turns from pointing
           // forward to pointing down and hooks a little back under itself as it lands.
           const out = q * (1.2 - 0.2 * q), dTip = dT + W * out;
-          const yTip = Math.max(Math.max(0, sh(dTip)) + 0.02, yT * (1 - q * q));
-          const phi = -0.5 * PI * 1.12 * Math.pow(q, 1.3), tpx = Math.cos(phi), tpy = Math.sin(phi);
+          // early on the lip angles a little down toward the face (~20 deg) instead of flying out
+          // level; by q ~0.6 this has gone and the throw is exactly as before
+          const early = 1 - sstep(0, 0.6, q);
+          const yTip = Math.max(Math.max(0, sh(dTip)) + 0.02, yT * (1 - q * q) - W * out * 0.36 * early);
+          const phi = -0.35 * early - 0.5 * PI * 1.12 * Math.pow(q, 1.3), tpx = Math.cos(phi), tpy = Math.sin(phi);
           const thk = sstep(0, 0.25, q), th0 = Hv * (0.05 + 0.20 * q) * thk;
           const wq = sstep(0, 0.2, q); // 0: plain face (unbroken), 1: the full breaking section
           for (let k = 0; k < NFT; k++) { fd[k] = wf * 0.95 * Math.pow(k / (NFT - 1), 1.3); fy[k] = sh(fd[k]); }
