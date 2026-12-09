@@ -627,6 +627,9 @@
           // open face (below R the surface is exactly the face the rider surfs).
           // The lip's flight is ballistic: out ~ q, down ~ q^2; its tip turns from pointing
           // forward to pointing down and hooks a little back under itself as it lands.
+          const out = q * (1.2 - 0.2 * q), dTip = dT + W * out;
+          const yTip = Math.max(Math.max(0, sh(dTip)) + 0.02, yT * (1 - q * q));
+          const phi = -0.5 * PI * 1.12 * Math.pow(q, 1.3), tpx = Math.cos(phi), tpy = Math.sin(phi);
           const thk = sstep(0, 0.25, q), th0 = Hv * (0.05 + 0.20 * q) * thk;
           const wq = sstep(0, 0.2, q); // 0: plain face (unbroken), 1: the full breaking section
           for (let k = 0; k < NFT; k++) { fd[k] = wf * 0.95 * Math.pow(k / (NFT - 1), 1.3); fy[k] = sh(fd[k]); }
@@ -636,16 +639,8 @@
             return fd[NFT - 1];
           };
           const yR = 0.55 * H, dR = faceAt(yR);
-          // the lip peels off the face: at first it leaves nearly along the line of the upper
-          // face (a thin sheet opening a narrow wedge), and only as it is thrown does it turn
-          // out level and then down.  thF = angle of the upper face below the horizontal.
-          const thF = Math.atan2(0.25 * H, Math.max(0.05, faceAt(0.75 * H))), early = 1 - sstep(0, 0.7, q);
-          const psi = -0.85 * thF * early, rpx = Math.cos(psi), rpy = Math.sin(psi); // direction the lip leaves the crest
-          const out = q * (1.2 - 0.2 * q), dTip = dT + W * out;
-          const yTip = Math.max(Math.max(0, sh(dTip)) + 0.02, yT * (1 - q * q) - W * out * Math.min(3, Math.tan(thF)) * 0.8 * early);
-          const phi = -lerp(0.85 * thF, 0.5 * PI * 1.12, Math.pow(q, 1.3)), tpx = Math.cos(phi), tpy = Math.sin(phi);
           const sR = Math.max(0.05, (sh(dR - 0.05) - sh(dR + 0.05)) / 0.1); // face slope at R
-          const yC = yT - th0, dC = dT + 0.25 * (dTip - dT) * (1 - 0.8 * early); // the tube's ceiling peaks a little out under the lip
+          const yC = yT - th0, dC = dT + 0.25 * (dTip - dT); // the tube's ceiling peaks a little out under the lip
           const Lo = Math.hypot(dTip - dT, yTip - yT) * 1.15, Lc = Math.hypot(dTip - dC, yTip - yC) * 1.15;
           const lR = 1 / Math.hypot(1, sR), Lr = Math.hypot(dC - dR, yC - yR) * 1.5; // long tangents: the back wall stands up and rounds over into the ceiling
           const dB = Math.max(-0.8 * wb, -Math.max(1.5, 0.5 * Hv, 4 * (yT - H))), yB = sh(dB), sB = (sh(dB + 0.05) - sh(dB - 0.05)) / 0.1, lB = 1 / Math.hypot(1, sB), Lb = Math.hypot(dT - dB, yT - sh(dB)) * 1.1;
@@ -656,17 +651,17 @@
             const u = k / (SEG.NB - 1), db = -wb * Math.pow(1 - u, 1.5);
             const yb = sh(db);
             if (db <= dB || wq === 0) put(db, yb, db, yb, 0, 0, 0);
-            else { herm(dB, yB, Lb * lB, Lb * sB * lB, dT, yT, Lb * rpx, Lb * rpy, (db - dB) / -dB, o); put(db, yb, o[0], o[1], 0, 0, 0); }
+            else { herm(dB, yB, Lb * lB, Lb * sB * lB, dT, yT, Lb, 0, (db - dB) / -dB, o); put(db, yb, o[0], o[1], 0, 0, 0); }
           }
           // outside of the lip: top -> tip
-          for (let k = 1; k <= SEG.NO; k++) { const u = k / SEG.NO; if (wq > 0) herm(dT, yT, Lo * rpx, Lo * rpy, dTip, yTip, Lo * tpx, Lo * tpy, u, o); put(0, H, o[0], o[1], u, 0, 1); }
+          for (let k = 1; k <= SEG.NO; k++) { const u = k / SEG.NO; if (wq > 0) herm(dT, yT, Lo, 0, dTip, yTip, Lo * tpx, Lo * tpy, u, o); put(0, H, o[0], o[1], u, 0, 1); }
           // underside of the lip (the barrel ceiling): tip -> top of the tube
           const cover = sstep(0.15, 0.8, q);
-          for (let k = 0; k < SEG.NC; k++) { const u = 1 - k / SEG.NC; if (wq > 0) herm(dC, yC, Lc * rpx, Lc * rpy, dTip, yTip, Lc * tpx, Lc * tpy, u, o); put(0, H, o[0], o[1], u, cover, 1); }
+          for (let k = 0; k < SEG.NC; k++) { const u = 1 - k / SEG.NC; if (wq > 0) herm(dC, yC, Lc, 0, dTip, yTip, Lc * tpx, Lc * tpy, u, o); put(0, H, o[0], o[1], u, cover, 1); }
           // back wall of the tube: top of the tube -> R, curling from the ceiling down into the face
           for (let k = 0; k < SEG.NI; k++) {
             const u = k / (SEG.NI - 1), yp = H - (H - yR) * Math.pow(u, 0.9);
-            if (wq > 0) herm(dR, yR, -Lr * lR, Lr * sR * lR, dC, yC, Lr * rpx, Lr * rpy, 1 - u, o);
+            if (wq > 0) herm(dR, yR, -Lr * lR, Lr * sR * lR, dC, yC, Lr, 0, 1 - u, o);
             put(faceAt(yp), yp, o[0], o[1], 0, cover * 0.8 * Math.pow(sstep(0.15, 1.0, 1 - u), 1.5), 2);
           }
           // lower face (the floor of the tube) out to the toe
