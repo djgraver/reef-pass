@@ -97,7 +97,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <button id="startBtn">Paddle out</button>
 </div></div>
 <div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⤓</button></div></div>
-<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v13</div><div id="stats"></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v14</div><div id="stats"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 // ============================================================================
@@ -708,11 +708,13 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 
   const VERT_WATER = `
     attribute float aFoam; attribute float aDepth; attribute float aThin; attribute float aWet; attribute float aFace;
+    attribute float aT; attribute float aIn; attribute float aFlow;
     varying float vFace; varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+    varying float vT; varying float vIn; varying float vFlow; varying float vAlong;
     void main(){
-      vFace=aFace; vFoam=aFoam; vDepth=aDepth; vThin=aThin; vWet=aWet;
+      vFace=aFace; vFoam=aFoam; vDepth=aDepth; vThin=aThin; vWet=aWet; vT=aT; vIn=aIn; vFlow=aFlow;
       vec4 wp = modelMatrix * vec4(position,1.0);
-      vWorld = wp.xyz; vEta = position.y; vNormal = normal;
+      vWorld = wp.xyz; vAlong = wp.x; vEta = position.y; vNormal = normal;
       gl_Position = projectionMatrix * viewMatrix * wp;
     }`;
   const FRAG_COMMON = `
@@ -729,11 +731,13 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     precision highp float;
     uniform vec3 uSun; uniform vec3 uSky; uniform vec3 uHorizon; uniform float uTime; uniform vec3 uCam; uniform float uFogNear; uniform float uFogFar;
     varying float vFace; varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+    varying float vT; varying float vIn; varying float vFlow; varying float vAlong;
     ${FRAG_COMMON}
     void main(){
       vec3 n = normalize(vNormal);
       float dist = length(uCam - vWorld);
       vec3 v = normalize(uCam - vWorld);
+      if (dot(n, v) < 0.0) n = -n; // inside the barrel we see the underside of the lip
       // water colour from the water column under the surface (wave crests look deeper)
       float col = max(0.0, vDepth) + max(0.0, vEta) * 2.2;
       vec3 shallow = vec3(0.30, 0.85, 0.80);
@@ -763,14 +767,17 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       float tilt = dot(n.xz, vh);
       base *= 1.0 - clamp(tilt * 7.0, -0.3, 0.45) * smoothstep(45.0, 110.0, dist);
       // faint vertical streaks down the face
-      float along = dot(vWorld.xz, normalize(vec2(n.z, -n.x)+0.0001));
-      float streak = vnoise(vec2(along * 1.5, vEta * 0.6));
+      float along = vAlong;
+      float streak = vnoise(vec2(along * 1.5, vFlow * 0.25));
       base *= 1.0 + (streak - 0.5) * 0.22 * faceK;
       // same look as the barrel: light coming through the thin water near the top of the
       // face, and water streaming up the face in flowing streaks
       base = mix(base, vec3(0.24, 0.80, 0.70), smoothstep(0.45, 0.97, vFace) * (0.4 + 0.6 * back) * 0.6 * faceK);
-      float fst = vnoise(vec2(along * 1.7, vFace * 6.0 - uTime * 2.2));
-      base = mix(base, vec3(0.80, 0.93, 0.95), smoothstep(0.72, 0.95, fst) * 0.28 * faceK * smoothstep(0.25, 0.85, vFace));
+      // (the flow coordinate runs up the face, over the crest and out along the lip, in
+      // metres, so the streaks move with the water at ~4 m/s relative to the wave)
+      float fst = vnoise(vec2(along * 1.7, vFlow * 0.7 - uTime * 3.0));
+      float lipK = smoothstep(0.15, 0.7, vT);
+      base = mix(base, vec3(0.80, 0.93, 0.95), smoothstep(0.72, 0.95, fst) * faceK * max(0.28 * smoothstep(0.25, 0.85, vFace), 0.35 * lipK));
       // diffuse + fresnel sky reflection + sun glint
       float diff = mix(0.62 + 0.38 * max(0.0, dot(n, uSun)), 0.80 + 0.20 * max(0.0, dot(n, uSun)), faceK); // faces lit like the barrel (light passes through)
       float fres = pow(1.0 - max(0.0, dot(n, v)), 5.0);
@@ -782,6 +789,15 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       c = mix(c, uSky * 0.9, faceK * upK * upK * 0.38);
       c *= 1.0 - faceK * (1.0 - upK) * 0.08;
       c += vec3(0.03, 0.11, 0.09) * back * faceK * (0.5 + 0.5 * smoothstep(0.2, 0.9, vFace)); // semi-transparent sea water
+      // the throwing lip: thin, so it glows where the sun comes through it; foamy at the tip
+      c = mix(c, vec3(0.24, 0.80, 0.70) * (0.85 + 0.15 * diff), lipK * back * 0.6);
+      float tipF = smoothstep(0.82, 1.0, vT) * (0.6 + 0.4 * vnoise(vWorld.xz * 4.0 + uTime * 2.0));
+      c = mix(c, vec3(0.93, 0.97, 0.98), tipF);
+      // inside the tube: the ceiling is the lip seen from below (lit through it, brighter
+      // toward the tip, light rippling through); the back wall deep in the tube is darker
+      vec3 ceil = mix(vec3(0.14, 0.56, 0.58), vec3(0.32, 0.86, 0.78), smoothstep(0.1, 1.0, vT) * (0.6 + 0.4 * back));
+      ceil *= 0.9 + 0.2 * vnoise(vec2(along * 0.9, vFlow * 0.8 - uTime * 2.5));
+      c = mix(c, mix(vec3(0.09, 0.40, 0.46), ceil, smoothstep(0.0, 0.25, vT)), vIn * 0.6);
       vec3 h = normalize(uSun + v);
       // sun glitter: sparkles on ripples, not a mirror blob
       float sp = pow(max(0.0, dot(n, h)), 60.0);
@@ -870,7 +886,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       this.buildWater();
       this.buildIsland();
       this.buildParticles();
-      this.buildLip();
+      this.buildWaves();
       this.buildFoam();
       const amb = new THREE.HemisphereLight(0xcfe8ff, 0x5a7a70, 0.75); this.scene.add(amb);
       const dl = new THREE.DirectionalLight(0xfff2d8, 0.85); dl.position.copy(this.sun).multiplyScalar(100); this.scene.add(dl);
@@ -899,6 +915,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       const pos = new Float32Array(NV * 3), nrm = new Float32Array(NV * 3);
       this.wFoam = new Float32Array(NV); this.wDepth = new Float32Array(NV); this.wThin = new Float32Array(NV); this.wWet = new Float32Array(NV);
       this.wEta = new Float32Array(NV); this.wFace = new Float32Array(NV);
+      this.wFlow = new Float32Array(NV); const wZero = new Float32Array(NV);
       for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
         const k = j * NX + i, x = WX0 + i * WDX, z = zRows[j];
         pos[k * 3] = x; pos[k * 3 + 1] = 0; pos[k * 3 + 2] = z;
@@ -922,6 +939,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       g.setAttribute('aThin', new THREE.BufferAttribute(this.wThin, 1));
       g.setAttribute('aWet', new THREE.BufferAttribute(this.wWet, 1));
       g.setAttribute('aFace', new THREE.BufferAttribute(this.wFace, 1));
+      g.setAttribute('aT', new THREE.BufferAttribute(wZero, 1)); g.setAttribute('aIn', new THREE.BufferAttribute(wZero, 1));
+      g.setAttribute('aFlow', new THREE.BufferAttribute(this.wFlow, 1).setUsage(THREE.DynamicDrawUsage));
       g.setIndex(idx);
       this.waterUniforms = {
         uSun: { value: this.sun }, uSky: { value: this.colors.sky }, uHorizon: { value: this.colors.horizon },
@@ -1029,66 +1048,281 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       this.pSize[i] = size; this.pLife[i] = life; this.pAge[i] = 0; this.pGrow[i] = grow; this.pKind[i] = kind; this.pShade[i] = shade || 1;
       this.pDrag[i] = drag === undefined ? 1.2 : drag; this.pAlpha[i] = 1;
     }
-    buildLip() {
-      // The breaking crest as a cross-section swept along the crest line.  Each column's
-      // section is one closed curve: from a root on the back of the wave, over the top,
-      // out along the outside of the throwing lip to its tip, then back under the lip
-      // (the barrel ceiling) and down the hollow face to a root on the face.  As the
-      // column ages the lip is thrown forward and falls onto the flat in front of the
-      // wave, which encloses the barrel; then the foam wall swallows it.
-      const LM = this.LM = 12, LS = this.LS = 2 * LM - 1, NSL = this.FSLOTS || 4;
-      const n = NX * LS * NSL;
-      this.lipPos = new Float32Array(n * 3); this.lipAlpha = new Float32Array(n);
-      this.lipT = new Float32Array(n); this.lipY = new Float32Array(n); this.lipIn = new Float32Array(n);
+    buildWaves() {
+      // Every wave near the reef is ONE continuous deforming surface (a wire mesh):
+      // NX columns, 1 m apart along the crest, x NS vertices per cross-section.  Each
+      // cross-section runs from the root of the back, over the crest, out along the
+      // outside of the lip to its tip, back under it (the barrel ceiling), down the
+      // hollow face inside the tube and out over the lower face to the toe of the wave.
+      // Before the break the lip part of the section is folded up at the crest (zero
+      // length), so the same vertices are the open face; as the crest pitches they
+      // unfold into the lip, and as the barrel dies they fold back into the bore.  No
+      // separate pieces, so nothing to line up.
+      const SEG = this.SEG = { NB: 11, NO: 10, NC: 8, NI: 11, NT: 12 };
+      const NS = this.NS = SEG.NB + SEG.NO + SEG.NC + SEG.NI + SEG.NT;
+      const NSL = this.WSL = 5;
+      const n = NSL * NX * NS;
+      this.wvPos = new Float32Array(n * 3); this.wvNrm = new Float32Array(n * 3);
+      this.wvT = new Float32Array(n); this.wvIn = new Float32Array(n); this.wvFace = new Float32Array(n);
+      this.wvThin = new Float32Array(n); this.wvFoam = new Float32Array(n); this.wvDepth = new Float32Array(n);
+      this.wvFlow = new Float32Array(n); this.wvWet = new Float32Array(n);
+      this.wvAct = new Uint8Array(NSL * NX);
+      this.wvSlots = new Array(NSL).fill(null);
+      // per-column lip state for the whitewater and spray (index slot * NX + i)
+      this.wvLand = new Float32Array(NSL * NX); this.wvLipW = new Float32Array(NSL * NX);
+      this.wvLipY = new Float32Array(NSL * NX); this.wvD0 = new Float32Array(NSL * NX);
+      // scratch for one cross-section
+      this._sD = new Float32Array(NS); this._sY = new Float32Array(NS); this._sT = new Float32Array(NS);
+      this._sI = new Float32Array(NS); this._sL = new Uint8Array(NS); this._sA = new Float32Array(NS);
+      this._fd = new Float32Array(17); this._fy = new Float32Array(17);
+      for (let i = 0; i < NSL * NX * NS; i++) this.wvPos[i * 3 + 1] = -60;
       const idx = [];
-      for (let sl = 0; sl < NSL; sl++) for (let i = 0; i < NX - 1; i++) for (let q = 0; q < LS - 1; q++) {
-        const a = (sl * NX + i) * LS + q, b = a + 1, c = a + LS, d = c + 1; idx.push(a, c, b, b, c, d);
+      for (let sl = 0; sl < NSL; sl++) for (let i = 0; i < NX - 1; i++) for (let s = 0; s < NS - 1; s++) {
+        const a = (sl * NX + i) * NS + s, b = a + 1, c = a + NS, d = c + 1; idx.push(a, c, b, b, c, d);
       }
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(this.lipPos, 3).setUsage(THREE.DynamicDrawUsage));
-      g.setAttribute('aA', new THREE.BufferAttribute(this.lipAlpha, 1).setUsage(THREE.DynamicDrawUsage));
-      g.setAttribute('aT', new THREE.BufferAttribute(this.lipT, 1).setUsage(THREE.DynamicDrawUsage));
-      g.setAttribute('aY', new THREE.BufferAttribute(this.lipY, 1).setUsage(THREE.DynamicDrawUsage));
-      g.setAttribute('aIn', new THREE.BufferAttribute(this.lipIn, 1).setUsage(THREE.DynamicDrawUsage));
-      g.setIndex(idx);
-      const mat = new THREE.ShaderMaterial({
-        side: THREE.DoubleSide, uniforms: this.waterUniforms, extensions: { derivatives: true },
-        vertexShader: `attribute float aA; attribute float aT; attribute float aY; attribute float aIn; varying float vA; varying float vT; varying float vY; varying float vIn; varying vec3 vW;
-          void main(){ vA=aA; vT=aT; vY=aY; vIn=aIn; vec4 wp=modelMatrix*vec4(position,1.0); vW=wp.xyz; gl_Position=projectionMatrix*viewMatrix*wp; }`,
-        fragmentShader: `precision highp float; uniform vec3 uSun; uniform vec3 uCam; uniform vec3 uSky; uniform float uTime; uniform vec3 uHorizon; uniform float uFogNear; uniform float uFogFar;
-          varying float vA; varying float vT; varying float vY; varying float vIn; varying vec3 vW; ${FRAG_COMMON}
-          void main(){
-            if (vA < 0.02) discard;
-            vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); vec3 v = normalize(uCam - vW); if (dot(n, v) < 0.0) n = -n;
-            float back = 0.45 + 0.55 * max(0.0, dot(-uSun, v));
-            // same palette as the wave face: dark at the base, clear green-blue up high,
-            // the thin throwing lip glows where the light comes through it
-            vec3 c = mix(vec3(0.04, 0.27, 0.37), vec3(0.06, 0.44, 0.54), smoothstep(0.05, 0.55, vY));
-            c = mix(c, vec3(0.13, 0.66, 0.64), smoothstep(0.45, 0.95, vY) * (0.45 + 0.55 * back));
-            float lip = smoothstep(0.15, 0.7, vT);
-            c = mix(c, vec3(0.24, 0.80, 0.70), lip * back * 0.7);
-            c *= 0.80 + 0.20 * max(0.0, dot(n, uSun));
-            float fres = pow(1.0 - abs(dot(n, v)), 4.0); c = mix(c, uSky, fres * 0.3);
-            // water streaming over the lip: streaks along the throw, foamy at the very tip
-            float st = vnoise(vec2(vW.x * 1.7 + vW.z * 1.7, vT * 6.0 - uTime * 3.0));
-            c = mix(c, vec3(0.80, 0.93, 0.95), smoothstep(0.72, 0.95, st) * 0.35 * lip);
-            float tipF = smoothstep(0.82, 1.0, vT) * (0.6 + 0.4 * vnoise(vW.xz * 4.0 + uTime * 2.0));
-            c = mix(c, vec3(0.93, 0.97, 0.98), tipF);
-            // inside the tube: in the lip's shadow, dark blue-green, lit only through the lip
-            // the ceiling (vT > 0) is the lip seen from below: thin, so light comes through it
-            // (green-blue, brighter toward the tip); the back wall deep in the tube is darker
-            vec3 ceil = mix(vec3(0.14, 0.56, 0.58), vec3(0.32, 0.86, 0.78), smoothstep(0.1, 1.0, vT) * (0.6 + 0.4 * back));
-            ceil *= 0.9 + 0.2 * vnoise(vec2(vW.x * 0.9 + vW.z * 0.9, vT * 5.0 - uTime * 2.5)); // light rippling through the lip
-            vec3 wall = vec3(0.09, 0.40, 0.46);
-            c = mix(c, mix(wall, ceil, smoothstep(0.0, 0.25, vT)), vIn * 0.6);
-            // sea water is semi-transparent: sunlight scatters through the curling sheet
-            c += vec3(0.03, 0.11, 0.09) * back * (0.5 + 0.5 * smoothstep(0.2, 0.9, vY));
-            if (vA < 0.999 && vA < bayer4(gl_FragCoord.xy)) discard;
-            float dist = length(uCam - vW); c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
-            gl_FragColor = vec4(posterize(c, 14.0), 1.0); }`,
-      });
+      const dyn = (arr, k) => new THREE.BufferAttribute(arr, k).setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute('position', dyn(this.wvPos, 3)); g.setAttribute('normal', dyn(this.wvNrm, 3));
+      g.setAttribute('aFoam', dyn(this.wvFoam, 1)); g.setAttribute('aDepth', dyn(this.wvDepth, 1));
+      g.setAttribute('aThin', dyn(this.wvThin, 1)); g.setAttribute('aWet', dyn(this.wvWet, 1));
+      g.setAttribute('aFace', dyn(this.wvFace, 1)); g.setAttribute('aT', dyn(this.wvT, 1));
+      g.setAttribute('aIn', dyn(this.wvIn, 1)); g.setAttribute('aFlow', dyn(this.wvFlow, 1));
+            g.setIndex(idx);
+      const mat = new THREE.ShaderMaterial({ vertexShader: VERT_WATER, fragmentShader: FRAG_WATER, uniforms: this.waterUniforms, side: THREE.DoubleSide });
       const m = new THREE.Mesh(g, mat); m.frustumCulled = false; this.scene.add(m);
-      this.lipGeo = g;
+      this.waveGeo = g; this.waveMesh = m;
+    }
+    assignWaveSlots() {
+      // the waves nearest the reef get a mesh; any others (far out) stay in the heightfield
+      const oc = this.ocean, sl = this.wvSlots;
+      for (let s = 0; s < sl.length; s++) {
+        const w = sl[s];
+        if (w && (w.dead || w.minZ > 200 || oc.waves.indexOf(w) < 0)) { w._ws = undefined; sl[s] = null; }
+      }
+      const cand = oc.waves.filter((w) => w._ws === undefined && !w.dead && w.minZ <= 200 && w.minZ > -330).sort((a, b) => b.minZ - a.minZ);
+      for (const w of cand) { const s = sl.indexOf(null); if (s < 0) break; sl[s] = w; w._ws = s; }
+    }
+    gridK(i, z) { // nearest heightfield vertex in column i
+      let j = zRowIndex(z); if (j >= NZ) j = NZ - 1;
+      if (j > 0 && z - zRows[j - 1] < zRows[j] - z) j--;
+      return j * NX + i;
+    }
+    updateWaves(dt, camPos) {
+      const NS = this.NS, SEG = this.SEG, NSL = this.WSL;
+      const P = this.wvPos, N = this.wvNrm, act = this.wvAct;
+      const sD = this._sD, sY = this._sY, sT = this._sT, sI = this._sI, sL = this._sL, sA = this._sA;
+      const fd = this._fd, fy = this._fy, NFT = fd.length;
+      const TUBE = S.TUBE_PH, COLL = S.COLL_PH, PI = Math.PI;
+      const t = this.time;
+      const qS = this._qS || (this._qS = new Float32Array(NX));
+      const aT = this.wvT, aI = this.wvIn, aF = this.wvFace, aTh = this.wvThin, aFo = this.wvFoam, aDe = this.wvDepth, aWe = this.wvWet, aFl = this.wvFlow;
+      const gDepth = this.wDepth, gFoam = this.wFoam, gWet = this.wWet;
+      const o = this._ho || (this._ho = [0, 0]);
+      const herm = (ax, ay, mx0, my0, bx, by, mx1, my1, u, o) => {
+        const u2 = u * u, u3 = u2 * u, h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+        o[0] = h00 * ax + h10 * mx0 + h01 * bx + h11 * mx1; o[1] = h00 * ay + h10 * my0 + h01 * by + h11 * my1; return o;
+      };
+      for (let sl = 0; sl < NSL; sl++) {
+        const w = this.wvSlots[sl], base = sl * NX;
+        // a wave far from the camera is refreshed every other frame (it barely moves on screen)
+        if (w && camPos) {
+          const cc = clamp(Math.round(camPos.x - S.COLX0), 0, S.NCOL - 1);
+          if (w.colOk[cc] && Math.abs(w.colZ[cc] - camPos.z) > 150 && act[base] !== 2 && ((this._wvFrame = (this._wvFrame || 0) + 1) & 1)) continue;
+        }
+        if (!w) {
+          if (act[base] !== 2) { for (let i = 0; i < NX; i++) { act[base + i] = 0; for (let s = 0; s < NS; s++) P[((base + i) * NS + s) * 3 + 1] = -60; } act[base] = 2; }
+          continue;
+        }
+        // the lip's throw may only grow gradually along the crest away from the unbroken
+        // shoulder (a funnel-shaped mouth ~8 m long), so the pitching crest flows out of the face
+        for (let i = 0; i < NX; i++) {
+          const c = Math.round(WX0 + i * WDX - S.COLX0);
+          qS[i] = (c < 0 || c >= S.NCOL || !w.colOk[c] || w.colAge[c] < 0) ? 0 : clamp(w.colAge[c] / (w.colTi[c] * 1.7), 0, 1);
+        }
+        const dq = 0.13 * WDX;
+        for (let i = 1; i < NX; i++) qS[i] = Math.min(qS[i], qS[i - 1] + dq);
+        for (let i = NX - 2; i >= 0; i--) qS[i] = Math.min(qS[i], qS[i + 1] + dq);
+        const col = (i) => {
+          const kk = base + i;
+          const x = WX0 + i * WDX, c = Math.round(x - S.COLX0);
+          act[kk] = 0; this.wvLipW[kk] = 0; this.wvLand[kk] = 0; this.wvLipY[kk] = 0; this.wvD0[kk] = 0;
+          if (c < 0 || c >= S.NCOL || !w.colOk[c] || w.colH[c] < 0.02) return;
+          act[kk] = 1;
+          const H = w.colH[c], Hw = w.colHw[c], age = w.colAge[c], zc = w.colZ[c], nzc = Math.max(0.3, w.colDz[c]);
+          const tImp = w.colTi[c] || 0.9;
+          const prof = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c], w.colSE[c]);
+          const wb = prof.wb, wf = prof.wf;
+          const sh = (d) => S.shape(d, H, wb, wf, prof.n, prof.nb, prof.cc, prof.p, prof.ov);
+          // ---- lip state (q = how far the lip has been thrown, 0 = still the open face)
+          let Hb = H, Hv = H, q = 0, on = 0, W = 0, dT = 0, yT = H;
+          const broken = age >= 0;
+          if (broken && w.colHb[c] > 0.6) {
+            const ph = age / tImp;
+            Hb = w.colHb[c];
+            if (ph < COLL) {
+              const plunge = clamp((w.colXi[c] - 0.2) / 0.6, 0.3, 1); // Iribarren -> plunging intensity
+              const fun = 1 - 0.4 * sstep(TUBE - 1.5, COLL, ph); // funnel: narrows down the whitewater
+              Hv = Math.max(H, Math.min(Hb * fun, 1.25 * H)); // crest feeding the lip: the barrel shrinks as the wave loses energy
+              const shoal = sstep(0.12, 0.35, this.wDepth[this.gridK(i, zc)] / Math.max(0.5, Hv)); // fades where the bore runs into the shallows
+              const settle = sstep(COLL - 1.2, COLL, ph); // the barrel holds over the whitewater, then folds into the bore
+              on = sstep(0.02, 0.15, ph) * shoal * (1 - settle);
+              q = qS[i] * on;
+              // a heavy reef wave throws its lip right out to the lower face (~1.6 Hb out);
+              // the lip is never quite even along the crest
+              W = Hv * 1.6 * (0.85 + 0.25 * plunge) * (1 + 0.05 * q * Math.sin(x * 0.31 + age * 0.7));
+              dT = (0.06 * Hv + 0.14 * Hv * q) * on;
+              yT = lerp(H, Hv * (1 + 0.10 * q), on);
+              this.wvLipW[kk] = W; this.wvLand[kk] = dT + W; this.wvLipY[kk] = yT;
+            }
+          }
+          // ---- the cross-section, as smooth curves (cubic Hermite pieces with matched tangents,
+          // so there are no kinks): A = top of the wave, Tp = tip of the lip, C = the top of the
+          // tube under A (inset by the lip's thickness), R = where the tube's back wall leaves the
+          // open face (below R the surface is exactly the face the rider surfs).
+          // The lip's flight is ballistic: out ~ q, down ~ q^2; its tip turns from pointing
+          // forward to pointing down and hooks a little back under itself as it lands.
+          const out = q * (1.2 - 0.2 * q), dTip = dT + W * out;
+          const yTip = Math.max(Math.max(0, sh(dTip)) + 0.02, yT * (1 - q * q));
+          const phi = -0.5 * PI * 1.12 * Math.pow(q, 1.3), tpx = Math.cos(phi), tpy = Math.sin(phi);
+          const thk = sstep(0, 0.25, q), th0 = Hv * (0.05 + 0.20 * q) * thk;
+          const wq = sstep(0, 0.2, q); // 0: plain face (unbroken), 1: the full breaking section
+          for (let k = 0; k < NFT; k++) { fd[k] = wf * 0.95 * Math.pow(k / (NFT - 1), 1.3); fy[k] = sh(fd[k]); }
+          const faceAt = (yy) => { // the face is monotonic: invert it from the table
+            if (yy >= fy[0]) return 0;
+            for (let k = 1; k < NFT; k++) if (fy[k] <= yy) { const a = (fy[k - 1] - yy) / Math.max(1e-6, fy[k - 1] - fy[k]); return fd[k - 1] + (fd[k] - fd[k - 1]) * a; }
+            return fd[NFT - 1];
+          };
+          const yR = 0.55 * H, dR = faceAt(yR);
+          const sR = Math.max(0.05, (sh(dR - 0.05) - sh(dR + 0.05)) / 0.1); // face slope at R
+          const yC = yT - th0, dC = dT + 0.25 * (dTip - dT); // the tube's ceiling peaks a little out under the lip
+          const Lo = Math.hypot(dTip - dT, yTip - yT) * 1.15, Lc = Math.hypot(dTip - dC, yTip - yC) * 1.15;
+          const lR = 1 / Math.hypot(1, sR), Lr = Math.hypot(dC - dR, yC - yR) * 1.5; // long tangents: the back wall stands up and rounds over into the ceiling
+          const dB = Math.max(-0.8 * wb, -Math.max(1.5, 0.5 * Hv, 4 * (yT - H))), yB = sh(dB), sB = (sh(dB + 0.05) - sh(dB - 0.05)) / 0.1, lB = 1 / Math.hypot(1, sB), Lb = Math.hypot(dT - dB, yT - sh(dB)) * 1.1;
+          let s = 0;
+          const put = (pd, py, ld, ly, tt, ink, part) => { sD[s] = pd + (ld - pd) * wq; sY[s] = py + (ly - py) * wq; sT[s] = tt; sI[s] = ink; sL[s] = part; s++; };
+          // back: root -> top of the wave (rounding over into the lip once it pitches)
+          for (let k = 0; k < SEG.NB; k++) {
+            const u = k / (SEG.NB - 1), db = -wb * Math.pow(1 - u, 1.5);
+            const yb = sh(db);
+            if (db <= dB || wq === 0) put(db, yb, db, yb, 0, 0, 0);
+            else { herm(dB, yB, Lb * lB, Lb * sB * lB, dT, yT, Lb, 0, (db - dB) / -dB, o); put(db, yb, o[0], o[1], 0, 0, 0); }
+          }
+          // outside of the lip: top -> tip
+          for (let k = 1; k <= SEG.NO; k++) { const u = k / SEG.NO; if (wq > 0) herm(dT, yT, Lo, 0, dTip, yTip, Lo * tpx, Lo * tpy, u, o); put(0, H, o[0], o[1], u, 0, 1); }
+          // underside of the lip (the barrel ceiling): tip -> top of the tube
+          const cover = sstep(0.15, 0.8, q);
+          for (let k = 0; k < SEG.NC; k++) { const u = 1 - k / SEG.NC; if (wq > 0) herm(dC, yC, Lc, 0, dTip, yTip, Lc * tpx, Lc * tpy, u, o); put(0, H, o[0], o[1], u, cover, 1); }
+          // back wall of the tube: top of the tube -> R, curling from the ceiling down into the face
+          for (let k = 0; k < SEG.NI; k++) {
+            const u = k / (SEG.NI - 1), yp = H - (H - yR) * Math.pow(u, 0.9);
+            if (wq > 0) herm(dR, yR, -Lr * lR, Lr * sR * lR, dC, yC, Lr, 0, 1 - u, o);
+            put(faceAt(yp), yp, o[0], o[1], 0, cover * 0.8 * Math.pow(sstep(0.15, 1.0, 1 - u), 1.5), 2);
+          }
+          // lower face (the floor of the tube) out to the toe
+          for (let k = 1; k <= SEG.NT; k++) { const dd = dR + (wf - dR) * Math.pow(k / SEG.NT, 1.25), yy = sh(dd); put(dd, yy, dd, yy, 0, 0, 0); }
+          this.wvD0[kk] = dR;
+          // flow coordinate (m along the surface, increasing the way the water moves relative
+          // to the wave): up the face, over the crest and out to the tip of the lip; down the back
+          sA[0] = 0;
+          for (let k = 1; k < NS; k++) { const ex = sD[k] - sD[k - 1], ey = sY[k] - sY[k - 1]; sA[k] = sA[k - 1] + Math.sqrt(ex * ex + ey * ey); }
+          const iTop = SEG.NB - 1, iTip = SEG.NB + SEG.NO - 1, iIn = iTip + 1 + SEG.NC;
+          const aTop = sA[iTop], aTip = sA[iTip] - aTop, aIn = sA[iIn];
+          // shading inputs
+          const thinK = broken ? 1 - sstep(0, 1.6 * tImp, age) : w.colR[c] * w.colR[c];
+          const thinH = clamp(H / 1.2, 0, 1), Hn = 1 / Math.max(0.5, Hv), tipK = sstep(0.05, 0.3, q), lipFoam = 1 - sstep(0, 0.2, q);
+          let gj = 0; const cA = x * 0.7 + t * 2.1, cB = x * 0.2 - t * 1.7;
+          for (let k = 0; k < NS; k++) {
+            const v = (kk * NS + k), dd = sD[k];
+            const z = zc + dd / nzc;
+            if (k === 0) gj = Math.min(NZ - 1, zRowIndex(z));
+            while (gj < NZ - 1 && zRows[gj] < z) gj++;
+            while (gj > 0 && zRows[gj - 1] >= z) gj--;
+            const gk = (gj > 0 && z - zRows[gj - 1] < zRows[gj] - z ? gj - 1 : gj) * NX + i;
+            const lipPart = sL[k] === 1;
+            let y = sY[k];
+            const dep = gDepth[gk];
+            if (!lipPart) {
+              y += 0.035 * Math.sin(cA + z * 0.3) + 0.03 * Math.sin(z * 0.9 + cB); // same chop as the flat sea
+              if (dep < 0.05) y = Math.max(y, 0) * clamp(dep * 10 + 0.5, 0, 1) - (dep < 0 ? 0.3 : 0);
+            }
+            P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z;
+            aT[v] = sT[k] * tipK; aI[v] = sI[k];
+            const fc = sY[k] * Hn * (dd < 0 && !lipPart ? 0.75 : 1); aF[v] = fc < 0 ? 0 : fc > 1.2 ? 1.2 : fc;
+            aTh[v] = thinK > 0 && dd > -0.8 && dd < wf * 0.55 ? thinK * Math.max(0, 1 - Math.abs(dd + 0.1) / (wf * 0.6)) * thinH : 0;
+            aFo[v] = gFoam[gk] * (lipPart ? lipFoam : 1);
+            aDe[v] = dep; aWe[v] = lipPart ? 0 : gWet[gk];
+            aFl[v] = k <= iTop ? aTop - sA[k] : k <= iTip ? sA[k] - aTop : k < iIn ? aTip * sT[k] : aIn - sA[k];
+          }
+        };
+        // columns far from the camera: compute every other one and average the ones between
+        const cx = camPos ? camPos.x : 0, cz = camPos ? camPos.z : 0, NV1 = NS;
+        const far = (i) => { const c = clamp(Math.round(WX0 + i * WDX - S.COLX0), 0, S.NCOL - 1); return Math.abs(WX0 + i * WDX - cx) + Math.abs(w.colZ[c] - cz) > 110; };
+        for (let i = 0; i < NX; i++) if (!(i & 1) || i === NX - 1 || !far(i)) col(i); else act[base + i] = 3;
+        for (let i = 1; i < NX - 1; i += 2) {
+          const kk = base + i; if (act[kk] !== 3) continue;
+          if (!act[kk - 1] || !act[kk + 1]) { col(i); continue; }
+          act[kk] = 1;
+          const a = (kk - 1) * NV1, b = (kk + 1) * NV1, d = kk * NV1;
+          for (let s = 0; s < NV1; s++) {
+            for (let e = 0; e < 3; e++) { P[(d + s) * 3 + e] = 0.5 * (P[(a + s) * 3 + e] + P[(b + s) * 3 + e]); N[(d + s) * 3 + e] = 0.5 * (N[(a + s) * 3 + e] + N[(b + s) * 3 + e]); }
+            aT[d + s] = 0.5 * (aT[a + s] + aT[b + s]); aI[d + s] = 0.5 * (aI[a + s] + aI[b + s]); aF[d + s] = 0.5 * (aF[a + s] + aF[b + s]);
+            aTh[d + s] = 0.5 * (aTh[a + s] + aTh[b + s]); aFo[d + s] = 0.5 * (aFo[a + s] + aFo[b + s]); aDe[d + s] = 0.5 * (aDe[a + s] + aDe[b + s]);
+            aWe[d + s] = 0.5 * (aWe[a + s] + aWe[b + s]); aFl[d + s] = 0.5 * (aFl[a + s] + aFl[b + s]);
+          }
+          this.wvLipW[kk] = 0.5 * (this.wvLipW[kk - 1] + this.wvLipW[kk + 1]); this.wvLand[kk] = 0.5 * (this.wvLand[kk - 1] + this.wvLand[kk + 1]);
+          this.wvLipY[kk] = 0.5 * (this.wvLipY[kk - 1] + this.wvLipY[kk + 1]); this.wvD0[kk] = 0.5 * (this.wvD0[kk - 1] + this.wvD0[kk + 1]);
+        }
+        act[base] = act[base] === 2 ? 0 : act[base];
+        // normals from the mesh itself (smooth shading across the whole surface)
+        for (let i = 0; i < NX; i++) {
+          const kk = base + i; if (!act[kk]) continue;
+          const i0 = i > 0 && act[kk - 1] ? i - 1 : i, i1 = i < NX - 1 && act[kk + 1] ? i + 1 : i;
+          for (let s = 0; s < NS; s++) {
+            const v = kk * NS + s;
+            let s0 = s, s1 = s, tx = 0, ty = 0, tz = 0;
+            for (let e = 1; e < 5; e++) {
+              s0 = Math.max(0, s - e); s1 = Math.min(NS - 1, s + e);
+              const a = (kk * NS + s0) * 3, b = (kk * NS + s1) * 3;
+              tx = P[b] - P[a]; ty = P[b + 1] - P[a + 1]; tz = P[b + 2] - P[a + 2];
+              if (tx * tx + ty * ty + tz * tz > 1e-4) break;
+            }
+            let ux = 1, uy = 0, uz = 0;
+            if (i0 !== i1) {
+              const a = ((base + i0) * NS + s) * 3, b = ((base + i1) * NS + s) * 3;
+              ux = P[b] - P[a]; uy = P[b + 1] - P[a + 1]; uz = P[b + 2] - P[a + 2];
+            }
+            // n = Ts x Ti, oriented to the air side of the section (left of travel in (d, y))
+            let nx = ty * uz - tz * uy, ny = tz * ux - tx * uz, nz = tx * uy - ty * ux;
+            const rx = 0, ry = tz, rz = -ty;
+            if (nx * rx + ny * ry + nz * rz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+            let l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (l < 1e-6) { nx = rx; ny = ry; nz = rz; l = Math.sqrt(nx * nx + ny * ny + nz * nz); if (l < 1e-6) { nx = 0; ny = 1; nz = 0; l = 1; } }
+            N[v * 3] = nx / l; N[v * 3 + 1] = ny / l; N[v * 3 + 2] = nz / l;
+          }
+        }
+        // columns with no wave collapse onto the nearest live column: degenerate, invisible
+        let last = -1; const near = this._near || (this._near = new Int32Array(NX));
+        for (let i = 0; i < NX; i++) { if (act[base + i]) last = i; near[i] = last; }
+        last = -1;
+        for (let i = NX - 1; i >= 0; i--) {
+          if (act[base + i]) { last = i; continue; }
+          const l = near[i], r = last;
+          const src = l < 0 ? r : r < 0 ? l : (i - l <= r - i ? l : r);
+          for (let s = 0; s < NS; s++) {
+            const d = ((base + i) * NS + s) * 3;
+            if (src >= 0) { const so = ((base + src) * NS + s) * 3; P[d] = P[so]; P[d + 1] = P[so + 1]; P[d + 2] = P[so + 2]; }
+            else { P[d] = 0; P[d + 1] = -60; P[d + 2] = 0; }
+          }
+        }
+      }
+      // upload only the slots in use (they are filled from slot 0 up)
+      let hi = 0; for (let sl = 0; sl < NSL; sl++) if (this.wvSlots[sl] || this._wvLive > sl) hi = sl + 1;
+      this._wvLive = 0; for (let sl = 0; sl < NSL; sl++) if (this.wvSlots[sl]) this._wvLive = sl + 1;
+      const at = this.waveGeo.attributes, nv = hi * NX * NS;
+      this.waveGeo.setDrawRange(0, hi * (NX - 1) * (NS - 1) * 6); // only draw the slots in use
+      for (const nm of ['position', 'normal', 'aFoam', 'aDepth', 'aThin', 'aWet', 'aFace', 'aT', 'aIn', 'aFlow']) {
+        const a = at[nm]; a.updateRange.offset = 0; a.updateRange.count = nv * a.itemSize; a.needsUpdate = nv > 0;
+      }
     }
 
     buildFoam() {
@@ -1153,22 +1387,23 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           const zA = zc - p.wb / nz, zB = zc + p.wf / nz;
           let j = zRowIndex(zA);
           const broken = age >= 0;
-          const tCrest = broken ? S.COLL_PH * w.colTi[c] : 0;
           const diss = w.colDiss[c];
+          const meshed = w._ws !== undefined; // drawn by its own wave mesh: just sink the sea under it
           for (; j < NZ && zRows[j] <= zB; j++) {
             const d = (zRows[j] - zc) * nz;
-            let e = S.shape(d, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p, p.ov);
-            // under the breaking-crest mesh: tuck the heightfield's crest inside it
-            if (broken && age < tCrest) e *= 1 - 0.04 * sstep(0, 0.3, age) * (1 - sstep(tCrest * 0.75, tCrest, age)) * sstep(-p.wb * 0.2, -p.wb * 0.05, d) * (1 - sstep(p.wf * 0.5, p.wf * 0.75, d)); // smooth in time and space: no steps between columns
             const k = j * NX + i;
+            if (meshed) {
+              if (H >= 0.02) eta[k] -= 0.06 * sstep(-p.wb, -0.75 * p.wb, d) * (1 - sstep(0.75 * p.wf, p.wf, d));
+            } else {
+            const e = S.shape(d, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p, p.ov);
             eta[k] += e;
             if (H > 0.3) face[k] = Math.max(face[k], d > 0 ? e / H : 0.75 * e / H);
             // thin, lit water near the top of a steep face; it carries on into the pitching
             // section (fading as the lip throws over it) so the shading doesn't seam at the peel
             const thinK = broken ? 1 - sstep(0, 1.6 * (w.colTi[c] || 0.9), age) : r * r;
             if (thinK > 0 && d > -0.8 && d < p.wf * 0.55) thin[k] = Math.max(thin[k], thinK * (1 - Math.abs(d + 0.1) / (p.wf * 0.6)) * clamp(H / 1.2, 0, 1));
-            if (!broken) {
-            } else {
+            }
+            if (broken) {
               // foam: bore front and trail
               const front = d > -1.5 && d < p.wf + 0.3 ? 1 : 0;
               const trail = d < 0 ? Math.exp(d / (6 + age * 2)) : 0;
@@ -1189,6 +1424,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           if (d < 0.05) e = Math.max(e, 0) * clamp(d * 10 + 0.5, 0, 1);
           e += 0.035 * Math.sin(x * 0.7 + t * 2.1 + z * 0.3) + 0.03 * Math.sin(z * 0.9 - t * 1.7 + x * 0.2);
           pos[k * 3 + 1] = e - (d < 0 ? 0.3 : 0);
+          this.wFlow[k] = face[k] * 4;
         }
       }
       // normals by finite differences
@@ -1205,13 +1441,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         }
       }
       const at = this.waterGeo.attributes;
-      at.position.needsUpdate = true; at.normal.needsUpdate = true; at.aFoam.needsUpdate = true; at.aThin.needsUpdate = true; at.aFace.needsUpdate = true;
+      at.position.needsUpdate = true; at.normal.needsUpdate = true; at.aFoam.needsUpdate = true; at.aThin.needsUpdate = true; at.aFace.needsUpdate = true; at.aFlow.needsUpdate = true;
     }
 
     updateLipAndWhitewater(dt, camPos) {
-      const oc = this.ocean, LS = this.LS;
-      const lp = this.lipPos, la = this.lipAlpha;
-      la.fill(0);
+      const oc = this.ocean;
       const FS = this.FS, fp = this.foamPos, fa = this.foamA, fh = this.foamH; fa.fill(0);
       const T = this.time;
       const rnd = Math.random;
@@ -1219,17 +1453,6 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         if (w.minZ > 200) continue;
         if (w._slot === undefined) w._slot = (this.slotN = (this.slotN || 0) + 1) % this.FSLOTS;
         const FO = w._slot * NX; // foam strip offset (in columns)
-        // one continuous wave: the lip's throw may only grow gradually along the crest
-        // away from the unbroken shoulder (a funnel-shaped mouth ~8 m long), so the
-        // pitching crest flows out of the open face instead of starting at a cut
-        const qS = this._qS || (this._qS = new Float32Array(NX));
-        for (let i = 0; i < NX; i++) {
-          const c = Math.round(WX0 + i * WDX - S.COLX0);
-          qS[i] = (c < 0 || c >= S.NCOL || !w.colOk[c] || w.colAge[c] < 0) ? 0 : clamp(w.colAge[c] / (w.colTi[c] * 1.7), 0, 1);
-        }
-        const dq = 0.13 * WDX;
-        for (let i = 1; i < NX; i++) qS[i] = Math.min(qS[i], qS[i - 1] + dq);
-        for (let i = NX - 2; i >= 0; i--) qS[i] = Math.min(qS[i], qS[i + 1] + dq);
         for (let i = 0; i < NX; i++) {
           const x = WX0 + i * WDX; const c = Math.round(x - S.COLX0);
           if (c < 0 || c >= S.NCOL || !w.colOk[c]) continue;
@@ -1250,90 +1473,12 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           }
           const xi = w.colXi[c], Hb = w.colHb[c];
           const plunge = clamp((xi - 0.2) / 0.6, 0.3, 1); // Iribarren -> plunging intensity
-          // ---- the breaking crest (see buildLip)
-          const tImp = w.colTi[c], TUBE = S.TUBE_PH, COLL = S.COLL_PH; // time for the lip to fall; tube open until TUBE, gone by COLL
+          const tImp = w.colTi[c]; // time for the lip to fall; tube open until TUBE_PH, gone by COLL_PH
           const ph = age / tImp; // 0 = starts to pitch, 1 = lip lands, >1 barrel closing
-          let dLand = 0, lipW = 0, lipY = 0;
-          if (ph < COLL && Hb > 0.6) {
-            const prof = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c], w.colSE[c]);
-            const sh = (d) => S.shape(d, H, prof.wb, prof.wf, prof.n, prof.nb, prof.cc, prof.p, prof.ov);
-            // funnel: the barrel is biggest at the curl and narrows slowly down the whitewater behind it
-            const fun = 1 - 0.4 * sstep(TUBE - 1.5, COLL, ph);
-            const Hv = Math.max(H, Hb * fun); // crest feeding the lip
-            const shoal = sstep(0.12, 0.35, S.depth(x, zc) / Math.max(0.5, Hv)); // fades out where the bore runs up into shallow water
-            // the lip's flight: it pitches out of the crest, flies out nearly level at first and
-            // only then falls (ballistic: out ~ s, down ~ s^2) over LIPF lip-fall times
-            const LIPF = 1.7, q = qS[i];
-            // barrel width: the lip lands on the lower face / trough, ~3/4 of the way across the face
-            // a heavy reef wave throws its lip right out past the bottom of the face
-            const W = Hb * 1.6 * (0.85 + 0.25 * plunge) * fun; // lands on the lower face (the face ramps up from ~2.8H out)
-            const settle = 0.5 * sstep(COLL - 1.2, COLL, ph); // the barrel holds over the whitewater, then sinks into the bore at the end
-            const dT = 0.06 * Hb + 0.14 * Hb * q, yT = Hv * (1 + 0.10 * q) * (1 - 0.5 * settle);
-            const out = q * (1.2 - 0.2 * q), dTip = dT + W * out, yTip = Math.max(Math.max(0, sh(dTip)) + 0.02, yT * (1 - q * q));
-            const hook = 0.35 * q * q * q; // the falling curtain hooks back under itself just before it lands
-            dLand = dT + W; lipW = W; lipY = yT;
-            const th0 = Hb * (0.04 + 0.22 * q), th1 = 0.05 + 0.04 * Hb;
-            const db = -prof.wb * 0.10, yb = sh(db);
-            const d0 = Math.max(dT + 0.3, Math.min(prof.wf * 0.7, dT + W * Math.max(0.35, out) * 0.97)), y0 = sh(d0); // face root: where the curtain meets the face
-            // face point at a given height (the face is monotonic: invert by bisection)
-            const faceAt = (yy) => { let a = 0, b = d0; for (let it = 0; it < 18; it++) { const m = (a + b) / 2; if (sh(m) > yy) a = m; else b = m; } return (a + b) / 2; };
-            const k0 = (FO + i) * LS;
-            const put = (q2, dd, yy, tt, ink, am) => {
-              const k = k0 + q2;
-              lp[k * 3] = x + nx * dd; lp[k * 3 + 1] = yy; lp[k * 3 + 2] = zc + nz * dd;
-              la[k] = sstep(0.02, 0.15, ph) * (1 - sstep(COLL - 0.7, COLL, ph)) * shoal * (am === undefined ? 1 : am); // first pinch of the lip = just the steepening face
-              this.lipIn[k] = ink || 0; this.lipT[k] = tt; this.lipY[k] = clamp(yy / Math.max(0.5, Hv), 0, 1.2);
-            };
-            // outer surface: back root -> top -> outside of the lip -> tip
-            const LM = this.LM;
-            for (let m = 0; m < LM; m++) {
-              const u = m / (LM - 1);
-              let dd, yy;
-              if (u < 0.25) { // back of the crest up to the top
-                const t = u / 0.25; dd = db + (dT - db) * t; yy = yb + (yT - yb) * Math.sin(t * Math.PI / 2) + 0.02;
-              } else { // over the top and out along the lip: forward first, then curling down
-                const t = (u - 0.25) / 0.75;
-                dd = dT + (dTip - dT) * (Math.sin(t * Math.PI / 2) - hook * Math.pow(t, 3) * 0.5) + 0.18 * Hb * q * Math.sin(t * Math.PI) * 0.4;
-                yy = yT + 0.14 * Hb * q * Math.sin(t * Math.PI * 0.8) * (1 - t) - (yT - yTip) * (1 - Math.cos(t * Math.PI / 2));
-              }
-              yy = lerp(yy, Math.max(sh(dd), 0) + 0.03, settle * settle);
-              put(m, dd, Math.max(yy, 0.02), Math.max(0, (u - 0.25) / 0.75));
-            }
-            // inner surface: tip -> under the lip (barrel ceiling) -> hollow face -> face root
-            for (let m = 1; m < LM; m++) {
-              const u = 1 - m / (LM - 1); // 1 at the tip .. 0 at the face root
-              let dd, yy, tt;
-              if (u > 0.4) { // underside of the lip, offset inward by its thickness
-                const t = (u - 0.4) / 0.6;
-                const th = th0 + (th1 - th0) * t;
-                const ld = dT + (dTip - dT) * (Math.sin(t * Math.PI / 2) - hook * Math.pow(t, 3) * 0.5) + 0.18 * Hb * q * Math.sin(t * Math.PI) * 0.4;
-                const ly = yT + 0.14 * Hb * q * Math.sin(t * Math.PI * 0.8) * (1 - t) - (yT - yTip) * (1 - Math.cos(t * Math.PI / 2));
-                // inward normal of the arc ~ (-dy/dt, +dd/dt) rotated toward the cavity
-                const tdd = (dTip - dT) * Math.cos(t * Math.PI / 2) + 1e-3, tdy = -(yT - yTip) * Math.sin(t * Math.PI / 2) + 0.10 * Hb * q * (Math.PI * Math.cos(t * Math.PI) * (1 - t) - Math.sin(t * Math.PI));
-                const l = Math.hypot(tdd, tdy) || 1;
-                dd = ld + (tdy / l) * th; yy = ly - (tdd / l) * th; tt = t;
-              } else { // the face inside the barrel: the real (curved, concave) face, curling
-                // forward into the ceiling at the top, which closes the oval
-                const t = u / 0.4; // 0 at root .. 1 under the lip's root
-                const yTopIn = yT - th0;
-                yy = y0 + (yTopIn - y0) * Math.pow(t, 0.85);
-                const df = faceAt(Math.min(yy, sh(0) * 0.999));
-                const curlK = sstep(0.55, 1.0, t);
-                dd = df + ((dT - 0.02 * Hb) - df) * curlK + 0.14 * Hb * q * Math.sin(Math.PI * curlK) ;
-                yy += 0.02;
-                tt = 0;
-              }
-              yy = lerp(yy, Math.max(sh(dd), 0) + 0.03, settle * settle);
-              // shade: the ceiling is in the lip's shadow once the lip is thrown; the face
-              // below keeps its normal colour and darkens gradually toward the back of the
-              // tube, so the curve of the oval reads instead of a flat dark slab
-              const cover = sstep(0.15, 0.8, q) * (1 - settle);
-              const ink = u > 0.4 ? cover : cover * 0.8 * Math.pow(sstep(0.15, 1.0, u / 0.4), 1.5);
-              // near the mouth the open face IS the face inside the barrel: let the water
-              // surface show through there (no second, differently shaded copy of the face)
-              const am = u > 0.4 ? 1 : lerp(sstep(0.35, 0.95, q), 1, sstep(0.6, 1.0, u / 0.4));
-              put(LM - 1 + m, dd, Math.max(yy, 0.02), tt, ink, am);
-            }
+          // the lip itself is part of the wave mesh (updateWaves); read where it lands
+          let dLand = 0, lipW = 0, lipY = 0, d0 = 0;
+          if (w._ws !== undefined) { const kk = w._ws * NX + i; lipW = this.wvLipW[kk]; dLand = this.wvLand[kk]; lipY = this.wvLipY[kk]; d0 = this.wvD0[kk]; }
+          if (lipW > 0) {
             // landing: the curtain hits the flat in front of the wave; spray shoots out low
             // and forward, and a churning foamball fills the back of the tube
             if (ph > 0.9 * 1.7 && ph < 1.3 * 1.7) {
@@ -1345,7 +1490,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
                   0.18 + rnd() * 0.2 * Hb, 0.4 + rnd() * 0.4, 0.5, 0, 0.95, 1.2);
               }
             }
-            if (ph > 1.05 * 1.7 && ph < TUBE && rnd() < 0.8 * lod) {
+            if (ph > 1.05 * 1.7 && ph < S.TUBE_PH && rnd() < 0.8 * lod) {
               const nn = 1 + (rnd() < Hb * 0.3 ? 1 : 0);
               for (let qq = 0; qq < nn; qq++) {
                 const dd = d0 + (dLand - d0) * (0.2 + rnd() * 0.6);
@@ -1359,10 +1504,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c], w.colSE[c]);
             const grow = clamp((age - tImp * (S.TUBE_PH - 0.4)) / (tImp * 1.3), 0, 1); // swallows the barrel as it collapses
             const under = lipW > 0 && ph < S.COLL_PH - 0.8; // the foam rolls inside the barrel, spilling out of its mouth
-            const top = (under ? Math.min(Hw, 0.6 * lipY) : Math.min(Hw * 1.05, Hb * 0.95)) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
-            const dc = under ? dLand - 0.5 * lipW : Math.max(p.wf * 0.25 + 0.1, dLand > 0 ? dLand - 0.3 : 0);
-            const Rf = under ? 0.5 * lipW + 0.3 + 0.4 * grow : clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow);
-            const Rb = under ? 0.55 * lipW : 1.2 + 2.4 * Hw;
+            const top = (under ? Math.min(Hw, 0.32 * lipY) : Math.min(Hw * 1.05, Hb * 0.95)) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
+            const dc = under ? dLand - 0.35 * lipW : Math.max(p.wf * 0.25 + 0.1, dLand > 0 ? dLand - 0.3 : 0);
+            const Rf = under ? 0.35 * lipW + 0.3 + 0.3 * grow : clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow);
+            const Rb = under ? 0.4 * lipW : 1.2 + 2.4 * Hw;
             const wc = S.shape(0, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p, p.ov);
             for (let q = 0; q < FS; q++) {
               const th = Math.PI * q / (FS - 1);
@@ -1377,8 +1522,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
               const prof = cs > 0 ? Math.pow(sn, 0.55) : Math.pow(sn, 1.6);
               const yy = Math.max(we + 0.05, wc + (top * grow - wc) * prof + lump * sn);
               const k = (FO + i) * FS + q;
-              fp[k * 3] = x + nx * dd; fp[k * 3 + 1] = yy; fp[k * 3 + 2] = zc + nz * dd;
-              fa[k] = clamp((Hw - 0.12) * 2.2, 0, 1) * (cs < -0.6 ? 1 - (-cs - 0.6) / 0.4 * 0.8 : 1) * Math.min(1, grow * 2);
+              fp[k * 3] = x; fp[k * 3 + 1] = yy; fp[k * 3 + 2] = zc + dd / Math.max(0.3, nz); // same mapping as the wave mesh
+              fa[k] = clamp((Hw - 0.12) * 2.2, 0, 1) * (under ? 0.65 : 1) * (cs < -0.6 ? 1 - (-cs - 0.6) / 0.4 * 0.8 : 1) * Math.min(1, grow * 2);
               fh[k] = clamp((yy - we) / Math.max(0.3, top), 0, 1);
             }
             // tumbling clumps: big foam balls thrown up and forward off the roll as the
@@ -1403,7 +1548,6 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       // inactive columns collapse onto the nearest active column of their strip, so every
       // triangle that touches them is degenerate (no stretched sheets)
       for (let sl = 0; sl < this.FSLOTS; sl++) collapseStrip(fp, fa, sl * NX, NX, FS, 3);
-      for (let sl = 0; sl < this.FSLOTS; sl++) collapseStrip(lp, la, sl * NX, NX, LS, 0);
       // integrate particles
       const P = this.pPos, V = this.pVel;
       let n = this.pCount;
@@ -1431,7 +1575,6 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       g.attributes.position.needsUpdate = true; g.attributes.aAlpha.needsUpdate = true;
       g.attributes.aSize.needsUpdate = true; g.attributes.aShade.needsUpdate = true;
       const fg = this.foamGeo.attributes; fg.position.needsUpdate = true; fg.aA.needsUpdate = true; fg.aH.needsUpdate = true;
-      const lg = this.lipGeo.attributes; lg.position.needsUpdate = true; lg.aA.needsUpdate = true; lg.aT.needsUpdate = true; lg.aY.needsUpdate = true; lg.aIn.needsUpdate = true;
     }
     _copyP(src, dst) {
       if (src === dst) return;
@@ -1448,7 +1591,9 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       this.waterUniforms.uTime.value = this.time;
       this.waterUniforms.uCam.value.copy(this.camera.position);
       this.skyMesh.position.copy(this.camera.position);
+      this.assignWaveSlots();
       this.updateWater(dt);
+      this.updateWaves(dt, this.camera.position);
       this.updateLipAndWhitewater(dt, this.camera.position);
       this.growParticles(dt);
       this.three.render(this.scene, this.camera);
