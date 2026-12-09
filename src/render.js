@@ -19,6 +19,11 @@
     while (z <= 190) { zRows.push(z); z += 2; }
   })();
   const NZ = zRows.length;
+  const FAR_Y = -0.35; // level of the far sea plane under the grid
+  // waves taper off toward the ends of the simulated strip (along the crest) and fade in far out
+  function waveTaper(x, z) { return sstep(WX0, WX0 + 70, x) * (1 - sstep(WX1 - 60, WX1, x)) * sstep(-715, -540, z); }
+  // the grid sinks to the far sea plane over its last few metres
+  function edgeK(x, z) { return sstep(WX0, WX0 + 4, x) * (1 - sstep(WX1 - 4, WX1, x)) * sstep(zRows[0], zRows[0] + 20, z); }
   const NV = NX * NZ;
 
   function zRowIndex(z) { // first row with zRows[j] >= z (binary search)
@@ -210,6 +215,8 @@
       this.buildParticles();
       this.buildWaves();
       this.buildFoam();
+      this.buildClouds();
+      this.buildBirds();
       const amb = new THREE.HemisphereLight(0xcfe8ff, 0x5a7a70, 0.75); this.scene.add(amb);
       const dl = new THREE.DirectionalLight(0xfff2d8, 0.85); dl.position.copy(this.sun).multiplyScalar(100); this.scene.add(dl);
       this.resize();
@@ -227,11 +234,6 @@
       this.skyMat = new THREE.ShaderMaterial({ vertexShader: VERT_SKY, fragmentShader: FRAG_SKY, side: THREE.BackSide, depthWrite: false,
         uniforms: { uSun: { value: this.sun }, uHorizon: { value: this.colors.horizon }, uZenith: { value: this.colors.zenith } } });
       const m = new THREE.Mesh(geo, this.skyMat); m.renderOrder = -10; m.frustumCulled = false; this.scene.add(m); this.skyMesh = m;
-      // far ocean disc (beyond the simulated grid)
-      const far = new THREE.Mesh(new THREE.RingGeometry(0, 3000, 48, 1), new THREE.MeshBasicMaterial({ color: 0x0e4a74 }));
-      far.rotation.x = -Math.PI / 2; far.position.y = -0.15; this.scene.add(far);
-      far.material.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', ''); };
-      this.farOcean = far;
     }
     buildWater() {
       const pos = new Float32Array(NV * 3), nrm = new Float32Array(NV * 3);
@@ -271,15 +273,133 @@
       const mat = new THREE.ShaderMaterial({ vertexShader: VERT_WATER, fragmentShader: FRAG_WATER, uniforms: this.waterUniforms });
       const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; this.scene.add(mesh);
       this.water = mesh; this.waterGeo = g;
+      this.buildFarOcean();
       g.attributes.position.setUsage(THREE.DynamicDrawUsage);
       g.attributes.normal.setUsage(THREE.DynamicDrawUsage);
       g.attributes.aFoam.setUsage(THREE.DynamicDrawUsage);
       g.attributes.aThin.setUsage(THREE.DynamicDrawUsage);
       g.attributes.aFace.setUsage(THREE.DynamicDrawUsage);
     }
+    buildFarOcean() {
+      // The sea beyond the simulated grid, out to the horizon: one big plane drawn with the
+      // same water shader (water colour from a baked depth map of the reef and the coast),
+      // just under the grid, which sinks to meet it at its edges.  Fog takes it into the
+      // horizon, so there is no edge anywhere.
+      const DX0 = -900, DZ0 = -1000, DW = 1900, DH = 1800, R = 4;
+      const nx = DW / R, nz = DH / R, data = new Uint8Array(nx * nz);
+      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) data[j * nx + i] = clamp(Math.round(S.depth(DX0 + (i + 0.5) * R, DZ0 + (j + 0.5) * R) / 50 * 255), 0, 255);
+      const tex = new THREE.DataTexture(data, nx, nz, THREE.LuminanceFormat, THREE.UnsignedByteType);
+      tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
+      const uni = Object.assign({}, this.waterUniforms, { uDepthTex: { value: tex }, uDepthBox: { value: new THREE.Vector4(DX0, DZ0, DW, DH) } });
+      const frag = FRAG_WATER
+        .replace('void main(){', `uniform sampler2D uDepthTex; uniform vec4 uDepthBox;
+    void main(){
+      vec2 duv = (vWorld.xz - uDepthBox.xy) / uDepthBox.zw;
+      float inBox = step(0.0, duv.x) * step(duv.x, 1.0) * step(0.0, duv.y) * step(duv.y, 1.0);
+      float farDepth = mix(45.0, texture2D(uDepthTex, duv).r * 50.0, inBox);`)
+        .replace('float col = max(0.0, vDepth)', 'float col = max(0.0, farDepth)')
+        // the same small chop as the grid, as a normal (the plane itself is flat)
+        .replace('vec3 n = normalize(vNormal);', `float chA = cos(vWorld.x * 0.7 + uTime * 2.1 + vWorld.z * 0.3), chB = cos(vWorld.z * 0.9 - uTime * 1.7 + vWorld.x * 0.2);
+      vec3 n = normalize(vec3(-(0.0245 * chA + 0.006 * chB), 1.0, -(0.0105 * chA + 0.027 * chB)));`);
+      const vert = `varying float vFace; varying float vFoam; varying float vDepth; varying float vThin; varying vec3 vWorld; varying vec3 vNormal; varying float vEta; varying float vWet;
+        varying float vT; varying float vIn; varying float vFlow; varying float vAlong;
+        void main(){ vFace=0.0; vFoam=0.0; vDepth=0.0; vThin=0.0; vWet=0.0; vT=0.0; vIn=0.0; vFlow=0.0; vEta=0.0; vNormal=vec3(0.0,1.0,0.0);
+          vec4 wp = modelMatrix * vec4(position,1.0); vWorld = wp.xyz; vAlong = wp.x; gl_Position = projectionMatrix * viewMatrix * wp; }`;
+      const g = new THREE.PlaneGeometry(9000, 9000, 1, 1); g.rotateX(-Math.PI / 2);
+      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: uni }));
+      m.position.y = FAR_Y; m.renderOrder = -1; m.frustumCulled = false; this.scene.add(m);
+      this.farOcean = m;
+    }
+    buildClouds() {
+      // low-poly cumulus: clusters of faceted puffs, flat-bottomed, far out over the sea and
+      // banked up over the island; they drift slowly with the trade wind
+      const rng = S.mulberry(9);
+      const puff = new THREE.IcosahedronGeometry(1, 0);
+      const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x9fb4c8, emissiveIntensity: 0.55, flatShading: true });
+      const under = new THREE.MeshLambertMaterial({ color: 0xd7e2ec, emissive: 0x8ea3b8, emissiveIntensity: 0.6, flatShading: true });
+      this.clouds = [];
+      for (let n = 0; n < 22; n++) {
+        const g = new THREE.Group();
+        const big = 0.8 + rng() * 1.1, np = 7 + Math.floor(rng() * 7);
+        for (let k = 0; k < np; k++) {
+          const r = (22 + rng() * 26) * big;
+          const m = new THREE.Mesh(puff, k < 3 ? under : mat);
+          const a = (k / np - 0.5) * 2;
+          m.position.set(a * 80 * big + (rng() - 0.5) * 30, (k < 3 ? 0 : r * 0.3 + rng() * r * 0.4), (rng() - 0.5) * 60 * big);
+          m.scale.set(r * (1.1 + rng() * 0.4), r * (0.65 + rng() * 0.25), r);
+          m.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+          g.add(m);
+        }
+        const overLand = n % 3 === 0;
+        const ang = overLand ? Math.PI * 0.5 + (rng() - 0.5) * 1.6 : Math.PI * 1.5 + (rng() - 0.5) * 3.6;
+        const dist = (overLand ? 700 : 900) + rng() * 900;
+        g.position.set(Math.cos(ang) * dist, 170 + rng() * 220, Math.sin(ang) * dist);
+        g.userData.v = 1.2 + rng() * 1.2;
+        this.scene.add(g); this.clouds.push(g);
+      }
+    }
+    buildBirds() {
+      // a few low-poly seabirds that now and then fly across the view, flapping and gliding
+      const mat = new THREE.MeshLambertMaterial({ color: 0x4a4f57, side: THREE.DoubleSide, flatShading: true });
+      const lite = new THREE.MeshLambertMaterial({ color: 0xe8ecef, side: THREE.DoubleSide, flatShading: true });
+      const body = new THREE.ConeGeometry(0.13, 0.9, 4); body.rotateX(Math.PI / 2);
+      const wingG = new THREE.BufferGeometry();
+      // one wing: root at the body, swept-back tip (span 1.1 m), built along +x
+      wingG.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.22, 0, 0, -0.18, 0.55, 0.02, -0.05, 0.55, 0.02, -0.05, 0, 0, -0.18, 1.1, 0, -0.32], 3));
+      wingG.computeVertexNormals();
+      this.birds = [];
+      for (let n = 0; n < 9; n++) {
+        const b = new THREE.Group();
+        b.add(new THREE.Mesh(body, lite));
+        const wl = new THREE.Mesh(wingG, mat), wr = new THREE.Mesh(wingG, mat);
+        wr.scale.x = -1; b.add(wl); b.add(wr);
+        b.userData = { wl, wr, ph: Math.random() * 6, live: false, t: 0, v: new THREE.Vector3(), glide: 0 };
+        b.scale.setScalar(1.8); b.visible = false;
+        this.scene.add(b); this.birds.push(b);
+      }
+      this.birdT = 8 + Math.random() * 10;
+    }
+    updateSky(dt) {
+      const cam = this.camera.position;
+      for (const c of this.clouds) {
+        c.position.x += c.userData.v * dt;
+        if (c.position.x - cam.x > 1900) c.position.x -= 3800;
+      }
+      // a new flock every 20-60 s, crossing in front of the camera
+      this.birdT -= dt;
+      if (this.birdT < 0) {
+        this.birdT = 20 + Math.random() * 40;
+        const f = new THREE.Vector3(); this.camera.getWorldDirection(f); f.y = 0; if (f.lengthSq() < 1e-4) f.set(0, 0, -1); f.normalize();
+        const side = new THREE.Vector3(-f.z, 0, f.x), dir = Math.random() < 0.5 ? 1 : -1;
+        const head = side.clone().multiplyScalar(dir).addScaledVector(f, (Math.random() - 0.5) * 0.6).normalize();
+        const start = cam.clone().addScaledVector(f, 28 + Math.random() * 45).addScaledVector(side, -dir * (45 + Math.random() * 25));
+        start.y = cam.y + 4 + Math.random() * 12;
+        const sp = 9 + Math.random() * 4, nb = 3 + Math.floor(Math.random() * 5);
+        let k = 0;
+        for (const b of this.birds) {
+          if (b.userData.live || k >= nb) continue;
+          const back = Math.ceil(k / 2) * 2.6, lat = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 2.2;
+          b.position.copy(start).addScaledVector(head, -back).addScaledVector(new THREE.Vector3(-head.z, 0, head.x), lat);
+          b.position.y += (Math.random() - 0.5) * 1.5;
+          b.userData.v.copy(head).multiplyScalar(sp * (0.97 + Math.random() * 0.06));
+          b.userData.live = true; b.userData.t = 0; b.visible = true; k++;
+        }
+      }
+      for (const b of this.birds) {
+        const u = b.userData; if (!u.live) continue;
+        u.t += dt; if (u.t > 30) { u.live = false; b.visible = false; continue; }
+        b.position.addScaledVector(u.v, dt);
+        b.position.y += Math.sin(u.t * 0.9 + u.ph) * 0.4 * dt;
+        b.rotation.y = Math.atan2(u.v.x, u.v.z);
+        // flap in bursts, glide in between
+        u.glide = (Math.sin(u.t * 0.7 + u.ph) > 0.35) ? Math.min(1, u.glide + dt * 2) : Math.max(0, u.glide - dt * 2);
+        const fl = Math.sin(u.t * 9 + u.ph) * 0.75 * (1 - u.glide) + 0.12;
+        u.wl.rotation.z = fl; u.wr.rotation.z = -fl;
+      }
+    }
     buildIsland() {
       // land heightfield
-      const X0 = -400, X1 = 420, Z0 = 60, Z1 = 520, D = 4;
+      const X0 = -560, X1 = 580, Z0 = 60, Z1 = 820, D = 5;
       const nx = (X1 - X0) / D + 1, nz = (Z1 - Z0) / D + 1;
       const pos = [], col = [], idx = [];
       const sand = new THREE.Color(0.93, 0.85, 0.62), grass = new THREE.Color(0.30, 0.62, 0.30), dark = new THREE.Color(0.16, 0.42, 0.24), rock = new THREE.Color(0.45, 0.42, 0.38);
@@ -290,6 +410,10 @@
         let h = dz * 0.05;
         const inland = sstep(25, 90, dz);
         h += inland * (10 + 26 * Math.exp(-(((x + 40) / 150) ** 2)) * sstep(60, 220, dz) + 6 * Math.sin(x * 0.03) * Math.sin(z * 0.025 + 1) + 4 * Math.sin(x * 0.11 + z * 0.07));
+        // the island's old volcano behind the beach (a skyline you can see from the lineup),
+        // with ridges running down to the coast
+        const pk = Math.exp(-(((x + 30) / 230) ** 2 + ((dz - 330) / 230) ** 2));
+        h += inland * (95 * pk * pk * (0.85 + 0.15 * Math.sin(Math.atan2(dz - 330, x + 30) * 5)) + 30 * pk);
         return h;
       };
       for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -315,11 +439,11 @@
       const leafMat = new THREE.MeshLambertMaterial({ color: 0x2f8a3c, flatShading: true, side: THREE.DoubleSide });
       const rng = S.mulberry(77);
       const palms = new THREE.Group();
-      for (let n = 0; n < 140; n++) {
-        const x = -300 + rng() * 620;
+      for (let n = 0; n < 220; n++) {
+        const x = -420 + rng() * 840;
         const z = S.beachZ(x) + 14 + rng() * (n < 90 ? 30 : 140);
         const h0 = this.landH(x, z); if (h0 < 0) continue;
-        const ht = 7 + rng() * 6;
+        const ht = 7 + rng() * 6; if (h0 > 40) continue;
         const p = new THREE.Group(); p.position.set(x, h0, z);
         const lean = (rng() - 0.3) * 0.35;
         // curved trunk in 3 segments
@@ -557,7 +681,7 @@
           // shading inputs
           const thinK = broken ? 1 - sstep(0, 1.6 * tImp, age) : w.colR[c] * w.colR[c];
           const thinH = clamp(H / 1.2, 0, 1), Hn = 1 / Math.max(0.5, Hv), tipK = sstep(0.05, 0.3, q), lipFoam = 1 - sstep(0, 0.2, q);
-          let gj = 0; const cA = x * 0.7 + t * 2.1, cB = x * 0.2 - t * 1.7;
+          let gj = 0; const cA = x * 0.7 + t * 2.1, cB = x * 0.2 - t * 1.7, wtp = waveTaper(x, zc);
           for (let k = 0; k < NS; k++) {
             const v = (kk * NS + k), dd = sD[k];
             const z = zc + dd / nzc;
@@ -566,12 +690,13 @@
             while (gj > 0 && zRows[gj - 1] >= z) gj--;
             const gk = (gj > 0 && z - zRows[gj - 1] < zRows[gj] - z ? gj - 1 : gj) * NX + i;
             const lipPart = sL[k] === 1;
-            let y = sY[k];
+            let y = sY[k] * wtp;
             const dep = gDepth[gk];
             if (!lipPart) {
               y += 0.035 * Math.sin(cA + z * 0.3) + 0.03 * Math.sin(z * 0.9 + cB); // same chop as the flat sea
               if (dep < 0.05) y = Math.max(y, 0) * clamp(dep * 10 + 0.5, 0, 1) - (dep < 0 ? 0.3 : 0);
             }
+            const ek = edgeK(x, z); if (ek < 1) y = FAR_Y + (y - FAR_Y) * ek;
             P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z;
             aT[v] = sT[k] * tipK; aI[v] = sI[k];
             const fc = sY[k] * Hn * (dd < 0 && !lipPart ? 0.75 : 1); aF[v] = fc < 0 ? 0 : fc > 1.2 ? 1.2 : fc;
@@ -722,7 +847,7 @@
             if (meshed) {
               if (H >= 0.02) eta[k] -= 0.06 * sstep(-p.wb, -0.75 * p.wb, d) * (1 - sstep(0.75 * p.wf, p.wf, d));
             } else {
-            const e = S.shape(d, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p, p.ov);
+            const e = S.shape(d, H, p.wb, p.wf, p.n, p.nb, p.cc, p.p, p.ov) * waveTaper(x, zc);
             eta[k] += e;
             if (H > 0.3) face[k] = Math.max(face[k], d > 0 ? e / H : 0.75 * e / H);
             // thin, lit water near the top of a steep face; it carries on into the pitching
@@ -750,6 +875,7 @@
           const d = this.wDepth[k];
           if (d < 0.05) e = Math.max(e, 0) * clamp(d * 10 + 0.5, 0, 1);
           e += 0.035 * Math.sin(x * 0.7 + t * 2.1 + z * 0.3) + 0.03 * Math.sin(z * 0.9 - t * 1.7 + x * 0.2);
+          const ek = edgeK(x, z); if (ek < 1) e = FAR_Y + (e - FAR_Y) * ek;
           pos[k * 3 + 1] = e - (d < 0 ? 0.3 : 0);
           this.wFlow[k] = face[k] * 4;
         }
@@ -788,6 +914,7 @@
           const nx = w.colDx[c], nz = w.colDz[c];
           const zc = w.colZ[c];
           const cc = w.colC[c];
+          const wtp = waveTaper(x, zc); if (wtp < 0.05) continue; // the wave tapers off at the ends of the strip
           const dist2 = (x - camPos.x) ** 2 + (zc - camPos.z) ** 2;
           const lod = dist2 > 260 * 260 ? 0.15 : dist2 > 140 * 140 ? 0.4 : 1;
           if (age < 0) {
@@ -831,7 +958,7 @@
             const p = S.profileParams(H, w.colL[c], w.colR[c], age, Hw, w.colTi[c], w.colSE[c]);
             const grow = clamp((age - tImp * (S.TUBE_PH - 0.4)) / (tImp * 1.3), 0, 1); // swallows the barrel as it collapses
             const under = lipW > 0 && ph < S.COLL_PH - 0.8; // the foam rolls inside the barrel, spilling out of its mouth
-            const top = (under ? Math.min(Hw, 0.32 * lipY) : Math.min(Hw * 1.05, Hb * 0.95)) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
+            const top = wtp * (under ? Math.min(Hw, 0.32 * lipY) : Math.min(Hw * 1.05, Hb * 0.95)) * (0.95 + 0.12 * Math.sin(x * 0.9 + T * 1.7) * Math.sin(x * 0.37 - T * 0.6));
             const dc = under ? dLand - 0.35 * lipW : Math.max(p.wf * 0.25 + 0.1, dLand > 0 ? dLand - 0.3 : 0);
             const Rf = under ? 0.35 * lipW + 0.3 + 0.3 * grow : clamp(0.35 + 0.5 * Hw, 0.4, 2.2) * (0.6 + 0.4 * grow);
             const Rb = under ? 0.4 * lipW : 1.2 + 2.4 * Hw;
@@ -850,7 +977,7 @@
               const yy = Math.max(we + 0.05, wc + (top * grow - wc) * prof + lump * sn);
               const k = (FO + i) * FS + q;
               fp[k * 3] = x; fp[k * 3 + 1] = yy; fp[k * 3 + 2] = zc + dd / Math.max(0.3, nz); // same mapping as the wave mesh
-              fa[k] = clamp((Hw - 0.12) * 2.2, 0, 1) * (under ? 0.65 : 1) * (cs < -0.6 ? 1 - (-cs - 0.6) / 0.4 * 0.8 : 1) * Math.min(1, grow * 2);
+              fa[k] = clamp((Hw - 0.12) * 2.2, 0, 1) * (under ? 0.65 : 1) * Math.min(1, wtp * 1.5) * (cs < -0.6 ? 1 - (-cs - 0.6) / 0.4 * 0.8 : 1) * Math.min(1, grow * 2);
               fh[k] = clamp((yy - we) / Math.max(0.3, top), 0, 1);
             }
             // tumbling clumps: big foam balls thrown up and forward off the roll as the
@@ -923,6 +1050,7 @@
       this.updateWaves(dt, this.camera.position);
       this.updateLipAndWhitewater(dt, this.camera.position);
       this.growParticles(dt);
+      this.updateSky(dt);
       this.three.render(this.scene, this.camera);
     }
   }
