@@ -434,7 +434,7 @@
     mu: 0.95,         // grip coefficient (x normal load)
     cdQ: 0.009, cdL: 0.045, // planing drag (quadratic, linear)
     proneQ: 0.30, proneL: 0.35, paddle: 1.55, // paddling
-    balTol: 0.38,     // lean error tolerated (rad)
+    balTol: 0.48,     // lean error tolerated (rad)
   };
   class Surfer {
     constructor() { this.reset(0, 0); }
@@ -520,6 +520,10 @@
         const trim = (1 + 0.12 * drive) * (1 - 0.14 * wF) * (1 + 0.7 * wB);
         const dragF = -(SP.cdQ * trim * vf * Math.abs(vf) + SP.cdL * trim * vf) - (Math.abs(vf) < 2.2 ? 0.8 * vf : 0) - wB * 0.15 * vf + wF * 0.35 * Math.min(1, this.slope * 2) * Math.sign(vf || 1);
         const railS = Math.sin(Math.abs(this.lean));
+        // weight back in a turn: the tail is the pivot, the board snaps round tighter (a
+        // cutback); weight forward: a longer, drawn-out carve on the front of the rail
+        const turning = Math.min(1, railS / 0.35);
+        const pivot = wB * turning, draw = wF * turning;
         // --- lateral grip (compressing = more load through the fins)
         // on a steep face the rider sets the uphill rail without thinking about it
         const railHold = Math.max(railS, Math.min(0.75, this.slope * 0.8));
@@ -531,24 +535,25 @@
         const induced = -Math.abs(aLat) * 0.05 * Math.sign(vf) - this.skid * 0.6 * Math.sign(vf);
         // driving through a loaded turn converts g-load into speed (rider extends out of it)
         const driveGain = drive * clamp((this.gn - g) / g, 0, 1.2) * railS * 1.6;
-        const aF = dragF + induced + pump * Math.sign(vf || 1) + driveGain * Math.sign(vf || 1);
+        const drawGain = draw * railS * 0.9 * Math.min(1, this.slope * 2); // nose down through the carve: a little speed
+        const aF = dragF + induced + pump * Math.sign(vf || 1) + (driveGain + drawGain) * Math.sign(vf || 1);
         ax += aF * fx + aLat * rx; az += aF * fz + aLat * rz;
         // --- yaw: coordinated carve.  The rider balances over the rail, so the turn
         // radius is what the lean can hold at this speed (R = v^2 / (gn tan lean)),
         // but never tighter than the rail line allows (R0 / sin lean).  Fast = wide arcs.
         const v = Math.abs(vf);
         const sl = Math.sin(this.lean), tl = Math.tan(clamp(this.lean, -1.2, 1.2));
-        const wCoord = gn * tl / Math.max(2.5, v), wGeo = v * sl / (SP.R0 * (1 - 0.15 * drive));
+        const wCoord = gn * tl / Math.max(2.5, v) * (1 + 0.6 * pivot) * (1 - 0.25 * draw), wGeo = v * sl / (SP.R0 * (1 - 0.15 * drive) * (1 - 0.4 * pivot) * (1 + 0.35 * draw));
         let wcmd = Math.abs(wCoord) < Math.abs(wGeo) ? wCoord : wGeo;
         // grip-limited: the board cannot turn harder than the rail holds
-        const wmax = aGrip / Math.max(1, v) * 1.15;
+        const wmax = aGrip / Math.max(1, v) * 1.15 * (1 + 0.5 * pivot);
         if (Math.abs(wcmd) > wmax) { this.skid = Math.max(this.skid, (Math.abs(wcmd) - wmax) / wmax * 0.5); wcmd = Math.sign(wcmd) * wmax; }
         this.yawRate += (wcmd - this.yawRate) * Math.min(1, dt / SP.yawTau);
         // --- balance: lean vs lean the turn needs (centripetal / normal load)
         this.alat = v * this.yawRate;
-        this.leanReq = Math.atan2(this.alat, gn);
+        this.leanReq = Math.atan2(this.alat * (1 - 0.35 * pivot), gn); // a tail pivot is a slide, not all carve
         const err = Math.abs(this.lean - this.leanReq) - SP.balTol;
-        this.bal = clamp(this.bal + (err > 0 ? err * 2.4 : -0.9) * dt, 0, 1.5);
+        this.bal = clamp(this.bal + (err > 0 ? err * 1.7 : -0.9) * dt, 0, 1.5);
         if (this.skid > 1.6) this.bal += this.skid * dt * 1.5;
         this.spray = Math.abs(aLat) * railS * v / 40 + this.skid * 0.5;
         this.drive = drive;

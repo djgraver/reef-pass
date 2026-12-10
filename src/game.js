@@ -272,7 +272,7 @@
 
   function popUp() {
     if (surfer.state !== 'paddle') return;
-    surfer.state = 'popup'; surfer.stateT = 0; G.mode = 'popup';
+    surfer.state = 'popup'; surfer.stateT = 0; G.mode = 'popup'; G.lipT = 0;
     G.lateness = G.catchT || 0;
   }
 
@@ -418,7 +418,10 @@
       if (bw.age >= 0) {
         // once a section has broken, only the face under the lip is rideable: up on the
         // breaking crest (or behind it) the lip takes you with it
-        if (u < 0.28 && bw.d > -0.5 * bw.wb && bw.age < tTube) wipeout(bw.age < tImp ? 'Went over the falls' : 'Sucked over with the lip');
+        const onLip = u < 0.16 && bw.d > -0.4 * bw.wb && bw.age < tTube;
+        G.lipT = onLip ? (G.lipT || 0) + dt : Math.max(0, (G.lipT || 0) - dt * 2);
+        if (G.lipT > 0.35) wipeout(bw.age < tImp ? 'Went over the falls' : 'Sucked over with the lip');
+        else if (onLip) surfer.bal += dt * 0.6; // hung up in the lip: fighting to stay on
         else if (bw.age < tTube && u > 0.15 && u < 0.72) { r.tube += dt; G.inTube = true; }
         else if (bw.age >= tImp && bw.d > -1.2 && bw.d < p.wf + 1.0) {
           if (bw.Hw > 0.9) wipeout(G.inTube ? 'Closed out in the barrel' : 'Swallowed by the whitewater');
@@ -589,6 +592,10 @@
   // rail being set pulls the knees and hips toward the new edge before the shoulders
   // follow, loaded turns sit the weight on the back foot, and pumping bobs it.
   const sway = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, knee: 0 };
+  // a loose, lightly damped layer on top (upper body, head and arms flop around a bit with
+  // the board's jolts and turns: visual only, it doesn't touch the balance model)
+  const rag = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax: 0, ay: 0, az: 0, avx: 0, avy: 0, avz: 0 };
+  let prevVy = 0, prevYaw = 0;
   let prevV = null;
   function updateSway(dt) {
     if (dt <= 0) return;
@@ -606,12 +613,28 @@
     sway.vx += (k * (tx - sway.x) - c * sway.vx) * dt; sway.x += sway.vx * dt;
     sway.vz += (k * (tz - sway.z) - c * sway.vz) * dt; sway.z += sway.vz * dt;
     sway.vy += (k * (ty - sway.y) - c * sway.vy) * dt; sway.y += sway.vy * dt;
+    // loose layer: driven by accelerations (fore/aft, sideways, bumps, yaw kicks) + a little chop
+    const ayv = clamp((surfer.vy - prevVy) / dt, -25, 25); prevVy = surfer.vy;
+    const yawA = clamp((surfer.yawRate - prevYaw) / dt, -20, 20); prevYaw = surfer.yawRate;
+    const jit = 0.5 * Math.sin(animT * 7.3) * Math.sin(animT * 2.9 + 1) * Math.min(1, surfer.speed / 8);
+    const rfx = -aR * 0.010 - yawA * 0.012 * s + jit * 0.03, rfy = -ayv * 0.006, rfz = -aF * 0.014 + jit * 0.02;
+    const rw = 5.5, rz = 0.22, rk = rw * rw, rc = 2 * rz * rw;
+    rag.vx += (rk * (rfx - rag.x) - rc * rag.vx) * dt; rag.x += rag.vx * dt;
+    rag.vy += (rk * (rfy - rag.y) - rc * rag.vy) * dt; rag.y += rag.vy * dt;
+    rag.vz += (rk * (rfz - rag.z) - rc * rag.vz) * dt; rag.z += rag.vz * dt;
+    // arms are looser still and lag the body
+    const aw = 4.0, az = 0.18, ak = aw * aw, ac = 2 * az * aw;
+    rag.avx += (ak * (rag.x * 1.8 - yawA * 0.02 * s - rag.ax) - ac * rag.avx) * dt; rag.ax += rag.avx * dt;
+    rag.avy += (ak * (rag.y * 1.8 - rag.ay) - ac * rag.avy) * dt; rag.ay += rag.avy * dt;
+    rag.avz += (ak * (rag.z * 1.8 - rag.az) - ac * rag.avz) * dt; rag.az += rag.avz * dt;
+    for (const kk of ['x', 'y', 'z']) rag[kk] = clamp(rag[kk], -0.12, 0.12);
+    for (const kk of ['ax', 'ay', 'az']) rag[kk] = clamp(rag[kk], -0.22, 0.22);
     // knee drive toward the edge being loaded (relative to the toe side)
     sway.knee += (clamp((Math.sin(surfer.lean) * 0.8 + lv * 0.25) * s, -1, 1) * 0.6 * s - sway.knee) * Math.min(1, dt * 8);
   }
   function updateAvatar(dt) {
     animT += dt;
-    if (surfer.state !== 'ride') { prevV = null; sway.x = sway.y = sway.z = sway.vx = sway.vy = sway.vz = 0; }
+    if (surfer.state !== 'ride') { prevV = null; sway.x = sway.y = sway.z = sway.vx = sway.vy = sway.vz = 0; for (const kk in rag) rag[kk] = 0; prevVy = surfer.vy || 0; prevYaw = surfer.yawRate || 0; }
     const W = G.wipe;
     const ns = new V3(-surfer.gx || 0, 1, -surfer.gz || 0).normalize();
     let f = new V3(surfer.fx, 0, surfer.fz); f.addScaledVector(ns, -f.dot(ns)).normalize();
@@ -671,6 +694,13 @@
       updateSway(dt);
       G.wFwd = (G.wFwd || 0) + ((surfer.weightCmd || 0) - (G.wFwd || 0)) * Math.min(1, dt * 5);
       poseStanding(P, smoothComp, tilt, G.wFwd * 0.18, smoothSwing * G.stance, flail, sway, sway.knee);
+      // loose layer on top: chest a little, head more, arms most (elbows go with the hands)
+      const add = (p, kx, ky, kz) => { p.x += rag.x * kx; p.y += rag.y * ky; p.z += rag.z * kz; };
+      add(P.chest, 0.5, 0.5, 0.5); add(P.shF, 0.6, 0.6, 0.6); add(P.shB, 0.6, 0.6, 0.6);
+      add(P.neck, 0.8, 0.8, 0.8); add(P.headC, 1.0, 1.0, 1.0);
+      for (const [h, e] of [[P.haF, P.elF], [P.haB, P.elB]]) {
+        h.x += rag.ax; h.y += rag.ay; h.z += rag.az; e.x += rag.ax * 0.55 + rag.x * 0.3; e.y += rag.ay * 0.55; e.z += rag.az * 0.55;
+      }
     }
     applyPose(P);
     body.visible = true;
