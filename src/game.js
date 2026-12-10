@@ -618,7 +618,7 @@
     const yawA = clamp((surfer.yawRate - prevYaw) / dt, -20, 20); prevYaw = surfer.yawRate;
     const jit = 0.5 * Math.sin(animT * 7.3) * Math.sin(animT * 2.9 + 1) * Math.min(1, surfer.speed / 8);
     const rfx = -aR * 0.010 - yawA * 0.012 * s + jit * 0.03, rfy = -ayv * 0.006, rfz = -aF * 0.014 + jit * 0.02;
-    const rw = 5.5, rz = 0.22, rk = rw * rw, rc = 2 * rz * rw;
+    const rw = 5.5, rzeta = 0.22, rk = rw * rw, rc = 2 * rzeta * rw;
     rag.vx += (rk * (rfx - rag.x) - rc * rag.vx) * dt; rag.x += rag.vx * dt;
     rag.vy += (rk * (rfy - rag.y) - rc * rag.vy) * dt; rag.y += rag.vy * dt;
     rag.vz += (rk * (rfz - rag.z) - rc * rag.vz) * dt; rag.z += rag.vz * dt;
