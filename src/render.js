@@ -560,6 +560,7 @@
       const fd = this._fd, fy = this._fy, NFT = fd.length;
       const TUBE = S.TUBE_PH, COLL = S.COLL_PH, PI = Math.PI;
       const t = this.time;
+      this._wvFrame = (this._wvFrame || 0) + 1; // one count per frame: far slots alternate frames
       const qS = this._qS || (this._qS = new Float32Array(NX));
       const aT = this.wvT, aI = this.wvIn, aF = this.wvFace, aTh = this.wvThin, aFo = this.wvFoam, aDe = this.wvDepth, aWe = this.wvWet, aFl = this.wvFlow;
       const gDepth = this.wDepth, gFoam = this.wFoam, gWet = this.wWet;
@@ -573,7 +574,7 @@
         // a wave far from the camera is refreshed every other frame (it barely moves on screen)
         if (w && camPos) {
           const cc = clamp(Math.round(camPos.x - S.COLX0), 0, S.NCOL - 1);
-          if (w.colOk[cc] && Math.abs(w.colZ[cc] - camPos.z) > 150 && act[base] !== 2 && ((this._wvFrame = (this._wvFrame || 0) + 1) & 1)) continue;
+          if (w.colOk[cc] && Math.abs(w.colZ[cc] - camPos.z) > 150 && act[base] !== 2 && ((this._wvFrame + sl) & 1)) continue;
         }
         if (!w) {
           if (act[base] !== 2) { for (let i = 0; i < NX; i++) { act[base + i] = 0; for (let s = 0; s < NS; s++) P[((base + i) * NS + s) * 3 + 1] = -60; } act[base] = 2; }
@@ -690,10 +691,9 @@
             const lipPart = sL[k] === 1;
             let y = sY[k] * wtp;
             const dep = gDepth[gk];
-            if (!lipPart) {
-              y += 0.035 * Math.sin(cA + z * 0.3) + 0.03 * Math.sin(z * 0.9 + cB); // same chop as the flat sea
-              if (dep < 0.05) y = Math.max(y, 0) * clamp(dep * 10 + 0.5, 0, 1) - (dep < 0 ? 0.3 : 0);
-            }
+            if (!lipPart) y += 0.035 * Math.sin(cA + z * 0.3) + 0.03 * Math.sin(z * 0.9 + cB); // same chop as the flat sea
+            // where the water runs out onto the sand the wave (lip included) flattens to nothing
+            if (dep < 0.05) y = Math.max(y, 0) * clamp(dep * 10 + 0.5, 0, 1) - (dep < 0 ? 0.3 : 0);
             const ek = edgeK(x, z); if (ek < 1) y = FAR_Y + (y - FAR_Y) * ek;
             P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z;
             aT[v] = sT[k] * tipK; aI[v] = sI[k];
@@ -710,7 +710,8 @@
         for (let i = 0; i < NX; i++) if (!(i & 1) || i === NX - 1 || !far(i)) col(i); else act[base + i] = 3;
         for (let i = 1; i < NX - 1; i += 2) {
           const kk = base + i; if (act[kk] !== 3) continue;
-          if (!act[kk - 1] || !act[kk + 1]) { col(i); continue; }
+          const ci = Math.round(WX0 + i * WDX - S.COLX0);
+          if (!act[kk - 1] || !act[kk + 1] || ci < 0 || ci >= S.NCOL || !w.colOk[ci] || w.colH[ci] < 0.02) { col(i); continue; } // only fill real wave columns
           act[kk] = 1;
           const a = (kk - 1) * NV1, b = (kk + 1) * NV1, d = kk * NV1;
           for (let s = 0; s < NV1; s++) {

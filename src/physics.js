@@ -235,6 +235,8 @@
           const a = this.colAge[i], Hb = this.colHb[i], ti = this.colTi[i];
           const ph = a / ti;
           const H1 = H;
+          // focusing at the peak can keep feeding a broken column; never let it outgrow its break height
+          if (ph < COLL_PH && H > 1.05 * Hb) H = 1.05 * Hb;
           // while the barrel is open the wave keeps its height (the energy goes into the
           // throwing lip, not into foam); once the tube collapses the bore decays to ~0.5h
           if (ph < TUBE_PH) { const tg = Math.min(Math.max(0.5 * h, 0.9 * Hb), 1.3 * h); if (H > tg) H -= (H - tg) * Math.min(1, dt / 4.0); }
@@ -253,6 +255,21 @@
         this.colH[i] = H;
         this.colDiss[i] += (diss - this.colDiss[i]) * Math.min(1, dt * 6);
         this.colOk[i] = 1;
+      }
+      // broken water spreads sideways along the crest: where rays converge at the peak
+      // the energy density (not the per-ray flux) is evened out, so one focused column
+      // can't stand as a narrow spike above its neighbours
+      {
+        const k = Math.min(0.45, 2.0 * dt), e = this._qd || (this._qd = new Float32Array(n));
+        const H = this.colH;
+        for (let i = 0; i < n; i++) e[i] = H[i] * H[i];
+        for (let i = 1; i < n - 1; i++) {
+          if (this.colAge[i] < 0 || this.colAge[i - 1] < 0 || this.colAge[i + 1] < 0 || e[i - 1] <= 0 || e[i + 1] <= 0 || e[i] <= 0) continue;
+          const lim = Math.max(e[i - 1], e[i + 1]);
+          if (e[i] <= lim) continue; // only flatten local peaks
+          const en = e[i] + k * 0.5 * (e[i - 1] + e[i + 1] - 2 * e[i]);
+          H[i] = Math.sqrt(en); Q[i] *= en / e[i];
+        }
       }
       this.minZ = minZ;
       if (alive < 3 || minZ > 230) this.dead = true;
