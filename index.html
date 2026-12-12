@@ -97,7 +97,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <button id="startBtn">Paddle out</button>
 </div></div>
 <div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⤓</button></div></div>
-<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v21</div><div id="stats"></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v22</div><div id="stats"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 // ============================================================================
@@ -254,6 +254,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   //  * Broken bore decays toward 0.5*h over the reef, and dies in deep water.
   const COLX0 = -240, NCOL = 581, CDX = 1;
   let waveId = 0;
+  const AMP = root.AMP_OVR !== undefined ? root.AMP_OVR : 0.8;
   function gammaBreak(slope) { return clamp(0.78 + 1.2 * slope, 0.78, 1.0); }
 
   class Wave {
@@ -292,7 +293,28 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         const dp = i < n - 1 ? (Z[i + 1] - z) / CDX : 0;
         const a = Math.min(dm, 0), b = Math.max(dp, 0);
         const p2 = Math.max(a * a, b * b);
-        const c = celerity(x, z);
+        let c = celerity(x, z);
+        // amplitude dispersion: in shallow water a broken bore runs faster than linear
+        // theory.  Without it the part of the crest already broken over the shallow reef
+        // lags far behind and the wave wraps around the reef too much.
+        // (only the broken water: the open face keeps linear speed, so takeoffs feel the same)
+        const Hc = this.colH[i];
+        if (AMP > 0 && Hc > 0.05 && this.colAge[i] >= 0) {
+          const h = depth(x, z);
+          if (h > 0.15) {
+            const sh = clamp(1.5 - 10 * h / (c * T_SWELL), 0, 1);
+            if (sh > 0) {
+              // unbroken: c ~ sqrt(g (h + H)); a broken bore runs like a hydraulic jump,
+              // c ~ sqrt(g h (1 + a)(2 + a) / 2) with a = H / h
+              const a = Math.min(Hc / h, this.colAge[i] >= 0 ? 1.5 : 1);
+              const f = this.colAge[i] >= 0 ? Math.sqrt((1 + a) * (2 + a) / 2) : Math.sqrt(1 + a);
+              // eased in from the lip landing to the tube collapsing: the barrel itself still
+              // travels with the wave, only the whitewater behind it runs ahead
+              const ph = this.colAge[i] / (this.colTi[i] || 0.9);
+              c *= 1 + AMP * sh * sstep(1.0, 3.0, ph) * (f - 1);
+            }
+          }
+        }
         zn[i] = z + dt * c * Math.sqrt(1 + p2);
         // central slope for the normal
         zx[i] = 0.5 * (dm + dp) * (i > 0 && i < n - 1 ? 1 : 2);
@@ -740,6 +762,13 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   // the grid sinks to the far sea plane over its last few metres
   function edgeK(x, z) { return sstep(WX0, WX0 + 4, x) * (1 - sstep(WX1 - 4, WX1, x)) * sstep(zRows[0], zRows[0] + 20, z); }
   const NV = NX * NZ;
+  // fast sine (parabolic approximation, ~0.1% error): for the tiny surface chop
+  const TAU = Math.PI * 2;
+  function fsin(x) {
+    x -= TAU * Math.round(x / TAU);
+    let y = 1.2732395 * x - 0.4052847 * x * (x < 0 ? -x : x);
+    return 0.225 * (y * (y < 0 ? -y : y) - y) + y;
+  }
 
   function zRowIndex(z) { // first row with zRows[j] >= z (binary search)
     let lo = 0, hi = NZ - 1;
@@ -955,12 +984,20 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       this.wFoam = new Float32Array(NV); this.wDepth = new Float32Array(NV); this.wThin = new Float32Array(NV); this.wWet = new Float32Array(NV);
       this.wEta = new Float32Array(NV); this.wFace = new Float32Array(NV);
       this.wFlow = new Float32Array(NV); const wZero = new Float32Array(NV);
+      this.wS1 = new Float32Array(NV); this.wC1 = new Float32Array(NV); this.wS2 = new Float32Array(NV); this.wC2 = new Float32Array(NV);
+      this.wEk = new Float32Array(NV); this.wLand = new Float32Array(NV);
       for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
         const k = j * NX + i, x = WX0 + i * WDX, z = zRows[j];
         pos[k * 3] = x; pos[k * 3 + 1] = 0; pos[k * 3 + 2] = z;
         nrm[k * 3 + 1] = 1;
         const d = S.depth(x, z);
         this.wDepth[k] = d;
+        // static per-vertex terms of the flat-sea chop and grid edges (the per-frame update
+        // only rotates the phases instead of calling sin() twice per vertex)
+        const a1 = x * 0.7 + z * 0.3, a2 = z * 0.9 + x * 0.2;
+        this.wS1[k] = 0.035 * Math.sin(a1); this.wC1[k] = 0.035 * Math.cos(a1);
+        this.wS2[k] = 0.03 * Math.sin(a2); this.wC2[k] = 0.03 * Math.cos(a2);
+        this.wEk[k] = edgeK(x, z); this.wLand[k] = d < 0.05 ? clamp(d * 10 + 0.5, 0, 1) : -1;
         this.wWet[k] = d < 0.25 ? clamp((0.25 - d) * 3, 0, 1) : 0;
       }
       const idx = [];
@@ -1399,7 +1436,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           // shading inputs
           const thinK = broken ? 1 - sstep(0, 1.6 * tImp, age) : w.colR[c] * w.colR[c];
           const thinH = clamp(H / 1.2, 0, 1), Hn = 1 / Math.max(0.5, Hv), tipK = sstep(0.05, 0.3, q), lipFoam = 1 - sstep(0, 0.2, q);
-          let gj = 0; const cA = x * 0.7 + t * 2.1, cB = x * 0.2 - t * 1.7, wtp = waveTaper(x, zc);
+          let gj = 0; const cA = x * 0.7 + t * 2.1, cB = x * 0.2 - t * 1.7, wtp = waveTaper(x, zc), edgeX = x < WX0 + 4 || x > WX1 - 4;
           for (let k = 0; k < NS; k++) {
             const v = (kk * NS + k), dd = sD[k];
             const z = zc + dd / nzc;
@@ -1410,10 +1447,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
             const lipPart = sL[k] === 1;
             let y = sY[k] * wtp;
             const dep = gDepth[gk];
-            if (!lipPart) y += 0.035 * Math.sin(cA + z * 0.3) + 0.03 * Math.sin(z * 0.9 + cB); // same chop as the flat sea
+            if (!lipPart) y += 0.035 * fsin(cA + z * 0.3) + 0.03 * fsin(z * 0.9 + cB); // same chop as the flat sea
             // where the water runs out onto the sand the wave (lip included) flattens to nothing
             if (dep < 0.05) y = Math.max(y, 0) * clamp(dep * 10 + 0.5, 0, 1) - (dep < 0 ? 0.3 : 0);
-            const ek = edgeK(x, z); if (ek < 1) y = FAR_Y + (y - FAR_Y) * ek;
+            if (edgeX || z < zRows[0] + 20) { const ek = edgeK(x, z); if (ek < 1) y = FAR_Y + (y - FAR_Y) * ek; }
             P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z;
             aT[v] = sT[k] * tipK; aI[v] = sI[k];
             const fc = sY[k] * Hn * (dd < 0 && !lipPart ? 0.75 : 1); aF[v] = fc < 0 ? 0 : fc > 1.2 ? 1.2 : fc;
@@ -1589,30 +1626,29 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       }
       // lagoon chop + tiny ripples so flat water isn't dead
       const t = this.time;
-      for (let j = 0; j < NZ; j++) {
-        const z = zRows[j];
-        for (let i = 0; i < NX; i++) {
-          const k = j * NX + i, x = WX0 + i * WDX;
-          let e = eta[k];
-          const d = this.wDepth[k];
-          if (d < 0.05) e = Math.max(e, 0) * clamp(d * 10 + 0.5, 0, 1);
-          e += 0.035 * Math.sin(x * 0.7 + t * 2.1 + z * 0.3) + 0.03 * Math.sin(z * 0.9 - t * 1.7 + x * 0.2);
-          const ek = edgeK(x, z); if (ek < 1) e = FAR_Y + (e - FAR_Y) * ek;
-          pos[k * 3 + 1] = e - (d < 0 ? 0.3 : 0);
-          this.wFlow[k] = face[k] * 4;
-        }
+      const s1 = Math.sin(t * 2.1), c1 = Math.cos(t * 2.1), s2 = Math.sin(t * 1.7), c2 = Math.cos(t * 1.7);
+      const S1 = this.wS1, C1 = this.wC1, S2 = this.wS2, C2 = this.wC2, EK = this.wEk, LD = this.wLand, DE = this.wDepth, FL = this.wFlow;
+      for (let k = 0; k < NV; k++) {
+        let e = eta[k];
+        const ld = LD[k];
+        if (ld >= 0) e = (e > 0 ? e : 0) * ld;
+        // 0.035 sin(a1 + 2.1t) + 0.03 sin(a2 - 1.7t)
+        e += S1[k] * c1 + C1[k] * s1 + S2[k] * c2 - C2[k] * s2;
+        const ek = EK[k]; if (ek < 1) e = FAR_Y + (e - FAR_Y) * ek;
+        pos[k * 3 + 1] = DE[k] < 0 ? e - 0.3 : e;
+        FL[k] = face[k] * 4;
       }
-      // normals by finite differences
+      // normals by finite differences (row by row, flat indexing)
       for (let j = 0; j < NZ; j++) {
         const j0 = j > 0 ? j - 1 : j, j1 = j < NZ - 1 ? j + 1 : j;
-        const dzr = zRows[j1] - zRows[j0];
+        const izr = 1 / (zRows[j1] - zRows[j0]);
+        const row = j * NX, r0 = j0 * NX, r1 = j1 * NX;
         for (let i = 0; i < NX; i++) {
           const i0 = i > 0 ? i - 1 : i, i1 = i < NX - 1 ? i + 1 : i;
-          const k = j * NX + i;
-          const hx = (pos[(j * NX + i1) * 3 + 1] - pos[(j * NX + i0) * 3 + 1]) / ((i1 - i0) * WDX);
-          const hz = (pos[(j1 * NX + i) * 3 + 1] - pos[(j0 * NX + i) * 3 + 1]) / dzr;
-          const l = 1 / Math.sqrt(hx * hx + 1 + hz * hz);
-          nrm[k * 3] = -hx * l; nrm[k * 3 + 1] = l; nrm[k * 3 + 2] = -hz * l;
+          const hx = (pos[(row + i1) * 3 + 1] - pos[(row + i0) * 3 + 1]) / ((i1 - i0) * WDX);
+          const hz = (pos[(r1 + i) * 3 + 1] - pos[(r0 + i) * 3 + 1]) * izr;
+          const l = 1 / Math.sqrt(hx * hx + 1 + hz * hz), k3 = (row + i) * 3;
+          nrm[k3] = -hx * l; nrm[k3 + 1] = l; nrm[k3 + 2] = -hz * l;
         }
       }
       const at = this.waterGeo.attributes;

@@ -8,6 +8,7 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
   page.on('pageerror',e=>console.log('PAGEERROR',e.message));
   await page.route('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js', r=>r.fulfill({path:'/root/dl/three/package/build/three.min.js',contentType:'application/javascript'}));
   await page.route(/fonts\.(googleapis|gstatic)/, r=>r.abort());
+  if(opts.amp!==undefined) await page.addInitScript((a)=>{ window.AMP_OVR=+a; }, opts.amp);
   await page.goto('http://localhost:8123/'+(opts.page||'index.html'));
   await page.waitForFunction(()=>window.__frames>3,{timeout:120000});
   if(opts.title){ await page.screenshot({path:opts.title}); }

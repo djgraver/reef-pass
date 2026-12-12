@@ -152,6 +152,7 @@
   //  * Broken bore decays toward 0.5*h over the reef, and dies in deep water.
   const COLX0 = -240, NCOL = 581, CDX = 1;
   let waveId = 0;
+  const AMP = root.AMP_OVR !== undefined ? root.AMP_OVR : 0.8;
   function gammaBreak(slope) { return clamp(0.78 + 1.2 * slope, 0.78, 1.0); }
 
   class Wave {
@@ -190,7 +191,28 @@
         const dp = i < n - 1 ? (Z[i + 1] - z) / CDX : 0;
         const a = Math.min(dm, 0), b = Math.max(dp, 0);
         const p2 = Math.max(a * a, b * b);
-        const c = celerity(x, z);
+        let c = celerity(x, z);
+        // amplitude dispersion: in shallow water a broken bore runs faster than linear
+        // theory.  Without it the part of the crest already broken over the shallow reef
+        // lags far behind and the wave wraps around the reef too much.
+        // (only the broken water: the open face keeps linear speed, so takeoffs feel the same)
+        const Hc = this.colH[i];
+        if (AMP > 0 && Hc > 0.05 && this.colAge[i] >= 0) {
+          const h = depth(x, z);
+          if (h > 0.15) {
+            const sh = clamp(1.5 - 10 * h / (c * T_SWELL), 0, 1);
+            if (sh > 0) {
+              // unbroken: c ~ sqrt(g (h + H)); a broken bore runs like a hydraulic jump,
+              // c ~ sqrt(g h (1 + a)(2 + a) / 2) with a = H / h
+              const a = Math.min(Hc / h, this.colAge[i] >= 0 ? 1.5 : 1);
+              const f = this.colAge[i] >= 0 ? Math.sqrt((1 + a) * (2 + a) / 2) : Math.sqrt(1 + a);
+              // eased in from the lip landing to the tube collapsing: the barrel itself still
+              // travels with the wave, only the whitewater behind it runs ahead
+              const ph = this.colAge[i] / (this.colTi[i] || 0.9);
+              c *= 1 + AMP * sh * sstep(1.0, 3.0, ph) * (f - 1);
+            }
+          }
+        }
         zn[i] = z + dt * c * Math.sqrt(1 + p2);
         // central slope for the normal
         zx[i] = 0.5 * (dm + dp) * (i > 0 && i < n - 1 ? 1 : 2);

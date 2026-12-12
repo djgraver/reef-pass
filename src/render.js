@@ -25,6 +25,13 @@
   // the grid sinks to the far sea plane over its last few metres
   function edgeK(x, z) { return sstep(WX0, WX0 + 4, x) * (1 - sstep(WX1 - 4, WX1, x)) * sstep(zRows[0], zRows[0] + 20, z); }
   const NV = NX * NZ;
+  // fast sine (parabolic approximation, ~0.1% error): for the tiny surface chop
+  const TAU = Math.PI * 2;
+  function fsin(x) {
+    x -= TAU * Math.round(x / TAU);
+    let y = 1.2732395 * x - 0.4052847 * x * (x < 0 ? -x : x);
+    return 0.225 * (y * (y < 0 ? -y : y) - y) + y;
+  }
 
   function zRowIndex(z) { // first row with zRows[j] >= z (binary search)
     let lo = 0, hi = NZ - 1;
@@ -240,12 +247,20 @@
       this.wFoam = new Float32Array(NV); this.wDepth = new Float32Array(NV); this.wThin = new Float32Array(NV); this.wWet = new Float32Array(NV);
       this.wEta = new Float32Array(NV); this.wFace = new Float32Array(NV);
       this.wFlow = new Float32Array(NV); const wZero = new Float32Array(NV);
+      this.wS1 = new Float32Array(NV); this.wC1 = new Float32Array(NV); this.wS2 = new Float32Array(NV); this.wC2 = new Float32Array(NV);
+      this.wEk = new Float32Array(NV); this.wLand = new Float32Array(NV);
       for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
         const k = j * NX + i, x = WX0 + i * WDX, z = zRows[j];
         pos[k * 3] = x; pos[k * 3 + 1] = 0; pos[k * 3 + 2] = z;
         nrm[k * 3 + 1] = 1;
         const d = S.depth(x, z);
         this.wDepth[k] = d;
+        // static per-vertex terms of the flat-sea chop and grid edges (the per-frame update
+        // only rotates the phases instead of calling sin() twice per vertex)
+        const a1 = x * 0.7 + z * 0.3, a2 = z * 0.9 + x * 0.2;
+        this.wS1[k] = 0.035 * Math.sin(a1); this.wC1[k] = 0.035 * Math.cos(a1);
+        this.wS2[k] = 0.03 * Math.sin(a2); this.wC2[k] = 0.03 * Math.cos(a2);
+        this.wEk[k] = edgeK(x, z); this.wLand[k] = d < 0.05 ? clamp(d * 10 + 0.5, 0, 1) : -1;
         this.wWet[k] = d < 0.25 ? clamp((0.25 - d) * 3, 0, 1) : 0;
       }
       const idx = [];
@@ -684,7 +699,7 @@
           // shading inputs
           const thinK = broken ? 1 - sstep(0, 1.6 * tImp, age) : w.colR[c] * w.colR[c];
           const thinH = clamp(H / 1.2, 0, 1), Hn = 1 / Math.max(0.5, Hv), tipK = sstep(0.05, 0.3, q), lipFoam = 1 - sstep(0, 0.2, q);
-          let gj = 0; const cA = x * 0.7 + t * 2.1, cB = x * 0.2 - t * 1.7, wtp = waveTaper(x, zc);
+          let gj = 0; const cA = x * 0.7 + t * 2.1, cB = x * 0.2 - t * 1.7, wtp = waveTaper(x, zc), edgeX = x < WX0 + 4 || x > WX1 - 4;
           for (let k = 0; k < NS; k++) {
             const v = (kk * NS + k), dd = sD[k];
             const z = zc + dd / nzc;
@@ -695,10 +710,10 @@
             const lipPart = sL[k] === 1;
             let y = sY[k] * wtp;
             const dep = gDepth[gk];
-            if (!lipPart) y += 0.035 * Math.sin(cA + z * 0.3) + 0.03 * Math.sin(z * 0.9 + cB); // same chop as the flat sea
+            if (!lipPart) y += 0.035 * fsin(cA + z * 0.3) + 0.03 * fsin(z * 0.9 + cB); // same chop as the flat sea
             // where the water runs out onto the sand the wave (lip included) flattens to nothing
             if (dep < 0.05) y = Math.max(y, 0) * clamp(dep * 10 + 0.5, 0, 1) - (dep < 0 ? 0.3 : 0);
-            const ek = edgeK(x, z); if (ek < 1) y = FAR_Y + (y - FAR_Y) * ek;
+            if (edgeX || z < zRows[0] + 20) { const ek = edgeK(x, z); if (ek < 1) y = FAR_Y + (y - FAR_Y) * ek; }
             P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z;
             aT[v] = sT[k] * tipK; aI[v] = sI[k];
             const fc = sY[k] * Hn * (dd < 0 && !lipPart ? 0.75 : 1); aF[v] = fc < 0 ? 0 : fc > 1.2 ? 1.2 : fc;
@@ -874,30 +889,29 @@
       }
       // lagoon chop + tiny ripples so flat water isn't dead
       const t = this.time;
-      for (let j = 0; j < NZ; j++) {
-        const z = zRows[j];
-        for (let i = 0; i < NX; i++) {
-          const k = j * NX + i, x = WX0 + i * WDX;
-          let e = eta[k];
-          const d = this.wDepth[k];
-          if (d < 0.05) e = Math.max(e, 0) * clamp(d * 10 + 0.5, 0, 1);
-          e += 0.035 * Math.sin(x * 0.7 + t * 2.1 + z * 0.3) + 0.03 * Math.sin(z * 0.9 - t * 1.7 + x * 0.2);
-          const ek = edgeK(x, z); if (ek < 1) e = FAR_Y + (e - FAR_Y) * ek;
-          pos[k * 3 + 1] = e - (d < 0 ? 0.3 : 0);
-          this.wFlow[k] = face[k] * 4;
-        }
+      const s1 = Math.sin(t * 2.1), c1 = Math.cos(t * 2.1), s2 = Math.sin(t * 1.7), c2 = Math.cos(t * 1.7);
+      const S1 = this.wS1, C1 = this.wC1, S2 = this.wS2, C2 = this.wC2, EK = this.wEk, LD = this.wLand, DE = this.wDepth, FL = this.wFlow;
+      for (let k = 0; k < NV; k++) {
+        let e = eta[k];
+        const ld = LD[k];
+        if (ld >= 0) e = (e > 0 ? e : 0) * ld;
+        // 0.035 sin(a1 + 2.1t) + 0.03 sin(a2 - 1.7t)
+        e += S1[k] * c1 + C1[k] * s1 + S2[k] * c2 - C2[k] * s2;
+        const ek = EK[k]; if (ek < 1) e = FAR_Y + (e - FAR_Y) * ek;
+        pos[k * 3 + 1] = DE[k] < 0 ? e - 0.3 : e;
+        FL[k] = face[k] * 4;
       }
-      // normals by finite differences
+      // normals by finite differences (row by row, flat indexing)
       for (let j = 0; j < NZ; j++) {
         const j0 = j > 0 ? j - 1 : j, j1 = j < NZ - 1 ? j + 1 : j;
-        const dzr = zRows[j1] - zRows[j0];
+        const izr = 1 / (zRows[j1] - zRows[j0]);
+        const row = j * NX, r0 = j0 * NX, r1 = j1 * NX;
         for (let i = 0; i < NX; i++) {
           const i0 = i > 0 ? i - 1 : i, i1 = i < NX - 1 ? i + 1 : i;
-          const k = j * NX + i;
-          const hx = (pos[(j * NX + i1) * 3 + 1] - pos[(j * NX + i0) * 3 + 1]) / ((i1 - i0) * WDX);
-          const hz = (pos[(j1 * NX + i) * 3 + 1] - pos[(j0 * NX + i) * 3 + 1]) / dzr;
-          const l = 1 / Math.sqrt(hx * hx + 1 + hz * hz);
-          nrm[k * 3] = -hx * l; nrm[k * 3 + 1] = l; nrm[k * 3 + 2] = -hz * l;
+          const hx = (pos[(row + i1) * 3 + 1] - pos[(row + i0) * 3 + 1]) / ((i1 - i0) * WDX);
+          const hz = (pos[(r1 + i) * 3 + 1] - pos[(r0 + i) * 3 + 1]) * izr;
+          const l = 1 / Math.sqrt(hx * hx + 1 + hz * hz), k3 = (row + i) * 3;
+          nrm[k3] = -hx * l; nrm[k3 + 1] = l; nrm[k3 + 2] = -hz * l;
         }
       }
       const at = this.waterGeo.attributes;
