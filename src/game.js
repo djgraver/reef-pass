@@ -16,19 +16,24 @@
 
   // ---------------------------------------------------------------- break-line prediction
   // Dry-run two reference swells so we know where each column breaks (by size).
-  const XT0 = -10, XT1 = 60;
+  const XT0 = -10, XT1 = 90;
   let breakTable = [], BT_H = [], lastBreak = [];
   const BT_H0 = [0.6, 1.2, 1.8, 2.3, 2.8];
   function rebuildBreakTable() {
     const sc = S.getDepthScale(); breakTable = []; BT_H = BT_H0.map(h => h * sc);
     for (const H0 of BT_H) {
-      const w = new S.Wave(H0, ocean.spawnZ); const zb = new Float32Array(XT1 - XT0 + 1).fill(NaN);
+      const w = new S.Wave(H0, ocean.spawnZ); const zb = new Float32Array(XT1 - XT0 + 1).fill(NaN), zs = zb.slice();
       for (let t = 0; t < 110; t += 1 / 15) {
         w.step(1 / 15);
-        for (let x = XT0; x <= XT1; x++) { const c = x - S.COLX0; if (isNaN(zb[x - XT0]) && w.colAge[c] >= 0) zb[x - XT0] = w.colZ[c]; }
+        for (let x = XT0; x <= XT1; x++) {
+          const c = x - S.COLX0;
+          if (isNaN(zb[x - XT0]) && w.colAge[c] >= 0) zb[x - XT0] = w.colZ[c];
+          // where the swell starts to stand up (H ~ 0.35 h): the takeoff zone starts here
+          if (isNaN(zs[x - XT0]) && w.colH[c] > 0.35 * S.depth(x, w.colZ[c])) zs[x - XT0] = w.colZ[c];
+        }
         if (w.dead) break;
       }
-      breakTable.push({ H0, zb });
+      breakTable.push({ H0, zb, zs });
     }
     // last column of the reef that breaks for each reference swell (the channel starts after it)
     lastBreak = breakTable.map(bt => { let L = XT0; for (let x = XT0; x <= XT1; x++) if (!isNaN(bt.zb[x - XT0])) L = x; return L; });
@@ -47,12 +52,14 @@
   }
   function btIndex(H0) { let j = 0; while (j < BT_H.length - 2 && H0 > BT_H[j + 1]) j++; return { j, t: clamp((H0 - BT_H[j]) / (BT_H[j + 1] - BT_H[j]), 0, 1.3) }; }
   function channelX(H0) { const { j, t } = btIndex(H0); return lerp(lastBreak[j], lastBreak[j + 1], t) + 2; }
-  function breakZ(x, H0) {
+  function btLerp(key, x, H0) {
     const i = clamp(Math.round(x) - XT0, 0, XT1 - XT0);
     const { j, t } = btIndex(H0);
-    const a = breakTable[j].zb[i], b = breakTable[j + 1].zb[i];
+    const a = breakTable[j][key][i], b = breakTable[j + 1][key][i];
     return lerp(isNaN(a) ? b : a, isNaN(b) ? a : b, t);
   }
+  const breakZ = (x, H0) => btLerp('zb', x, H0);
+  const standZ = (x, H0) => btLerp('zs', x, H0);
   // travel time along a column (for ETAs)
   const ETA_X = 20, ETA_Z0 = -700; const etaTab = [];
   { let t = 0; for (let z = ETA_Z0; z < 120; z += 1) { etaTab.push(t); t += 1 / S.celerity(ETA_X, z); } }
@@ -191,7 +198,10 @@
   function goWave(w) {
     G.wave = w;
     const zb = breakZ(G.takeX, w.H0);
-    const lead = 13 + 5 * w.H0;
+    // sit just outside where this wave stands up: on a steep reef that is only a few tens
+    // of metres outside the break, whatever the size
+    const zs = standZ(G.takeX, w.H0);
+    const lead = window.__leadK ? window.__leadK(zb, zs, w) : clamp(isNaN(zs) ? 13 + 5 * w.H0 : 0.9 * (zb - zs), 8, 13 + 5 * w.H0);
     surfer.reset(G.takeX, zb - lead); G.spot = { x: G.takeX, z: zb - lead };
     surfer.psi = 0.35; // facing the beach, angled toward the peel
     surfer.state = 'sit';
@@ -204,6 +214,8 @@
     G.mode = 'waiting'; G.ride = { t: 0, turns: [], tube: 0, maxSpeed: 0, maxG: 0, dist: 0, turnAcc: 0, turnStart: null, wave: w, label };
     flash(`${G.ride.label.set} · ${G.ride.label.ft.toFixed(0)} ft — get ready`, 2.2);
   }
+  // past the end of the reef (along its edge), where the wave runs off into the channel
+  function pastReef() { const EAr = S.REEF.edgeAngle * Math.PI / 180; return (surfer.x - S.REEF.peakX) * Math.cos(EAr) + (surfer.z - S.REEF.peakZ) * Math.sin(EAr) > S.REEF.endS - 4; }
   function flash(t, dur) { G.msg = t; G.msgT = dur || 2; }
 
   function endRide(result, good) {
@@ -389,7 +401,8 @@
         }
         // paddle hard once the wave is close (or when told to)
         const bw0 = surfer.info.wave; const close = bw0 && bw0.d < bw0.wf + 10;
-        S.SP.paddle = (close || driveInput() || bc.weight > 0) ? 1.9 : bc.weight < 0 ? 0.9 : 1.55;
+        // bigger surf, bigger board: a gun paddles faster, in step with the faster waves
+        S.SP.paddle = ((close || driveInput() || bc.weight > 0) ? 1.9 : bc.weight < 0 ? 0.9 : 1.55) * S.getDepthScale();
       }
       surfer.step(h, ocean, input);
     }
@@ -418,7 +431,8 @@
       if (bw.age >= 0) {
         // once a section has broken, only the face under the lip is rideable: up on the
         // breaking crest (or behind it) the lip takes you with it
-        const onLip = u < 0.16 && bw.d > -0.4 * bw.wb && bw.age < tTube;
+        // (where the wave runs off into deep water the broken crest backs off: no lip left)
+        const onLip = u < 0.16 && bw.d > -0.4 * bw.wb && bw.age < tTube && bw.H > 0.45 * S.depth(surfer.x, surfer.z) && !pastReef();
         G.lipT = onLip ? (G.lipT || 0) + dt : Math.max(0, (G.lipT || 0) - dt * 2);
         if (G.lipT > 0.35) wipeout(bw.age < tImp ? 'Went over the falls' : 'Sucked over with the lip');
         else if (onLip) surfer.bal += dt * 0.6; // hung up in the lip: fighting to stay on
@@ -438,8 +452,10 @@
       if (atChannel && r.t > 3 && G.mode === 'ride') { flash('Made the channel!', 1.5); }
       if (surfer.x > chanX && r.t > 3 && G.mode === 'ride') endRide('Rode it all the way to the channel', true);
       const dep = S.depth(surfer.x, surfer.z);
-      const sAlong = (surfer.x - S.REEF.peakX) * Math.cos(65 * Math.PI / 180) + (surfer.z - S.REEF.peakZ) * Math.sin(65 * Math.PI / 180);
-      if (r.t > 3 && sAlong > S.REEF.endS - 2 && dep > 3.6 && bw.age < 0) endRide('Kicked out in the channel', true);
+      const EAr = S.REEF.edgeAngle * Math.PI / 180, sAlong = (surfer.x - S.REEF.peakX) * Math.cos(EAr) + (surfer.z - S.REEF.peakZ) * Math.sin(EAr);
+      // off the end of the reef the wave backs off in the deep channel (even a broken section
+      // loses its push there): that's the end of the ride, not a wipeout
+      if (r.t > 3 && sAlong > S.REEF.endS - 4 && (dep > 3.6 * S.getDepthScale() || dep > 0.75 * bw.H)) endRide('Kicked out in the channel', true);
       // turns
       trackTurns(dt, bw);
       if (G.mode === 'ride' && r.t > 60) endRide('Long ride', true);

@@ -41,18 +41,24 @@
   const C_DEEP = cOf(79), L0 = g * T_SWELL * T_SWELL / (2 * Math.PI);
 
   // ---------------------------------------------------------------- bathymetry
-  // A left-hand reef pass: peak at the outer tip of the reef (x~0, z~-30),
-  // reef edge angled ~40 deg back toward the island, ends abruptly at a deep
-  // channel (x>~80).  Offshore spur focuses energy onto the peak.
+  // A left-hand reef pass.  Deep shelf water runs right up to the reef, whose outer wall
+  // rises steeply (like a real coral reef), so a wave feels the bottom only in the last
+  // few tens of metres and breaks along the reef's own outline: first at the peak (the
+  // reef's outer tip at x~0, z~-40), then peeling down the reef edge, which runs ~55 deg
+  // back from the swell crest toward the island, until it ends at a deep channel.
+  // Bigger waves break further out on the wall but follow the same line, so they peel
+  // instead of closing out (the old flat 6 m platform closed out every set wave >~5 m).
   const REEF = {
     peakX: 0, peakZ: -40,
-    edgeAngle: 65,    // reef edge right of the peak, degrees from the swell crest
-    endS: 70,         // along-edge length of the reef before it drops into the channel
-    platform: 6.0,    // reef platform depth in front of the breaking ledge
-    platZ: -110,      // offshore edge of the platform (parallel to the swell)
+    edgeAngle: 60,    // reef edge right of the peak, degrees from the swell crest (peel ~0.8c)
+    endS: 100,        // along-edge length of the reef before it drops into the channel
+    platform: 0,      // (old) flat platform depth in front of the reef; 0 = none
+    platZ: -110,
     shelf: 14,        // island shelf depth
     hr: 1.5, slope: 0.1, chan: 6.0,
+    wallA: 0.16, wallB: 0.005, // fore-reef wall: depth = hr + wallA d + wallB d^2 (d = metres off the reef)
   };
+  if (root.REEF_OVR) Object.assign(REEF, root.REEF_OVR);
   const EA = REEF.edgeAngle * Math.PI / 180;
   const EDGE_TX = Math.cos(EA), EDGE_TZ = Math.sin(EA); // unit vector along the reef edge
   const REEF_END = [REEF.peakX + EDGE_TX * REEF.endS, REEF.peakZ + EDGE_TZ * REEF.endS];
@@ -82,14 +88,15 @@
   function depthRaw(x, z) {
     let h = oceanBase(z);
     // reef platform: offshore edge parallel to the swell, so it shoals without bending
-    h = lerp(REEF.platform, h, sstep(0, 28, REEF.platZ - z));
+    if (REEF.platform > 0) h = lerp(REEF.platform, h, sstep(0, 28, REEF.platZ - z));
     const u = polySD(x, z, REEF_POLY);
     // channel: deep water beside the inner reef, beyond the reef's end
     const sAlong = (x - REEF.peakX) * EDGE_TX + (z - REEF.peakZ) * EDGE_TZ;
     const chan = sstep(-28, -60, u) * sstep(-60, -10, z) * sstep(REEF.endS * 0.5, REEF.endS, sAlong + 20);
     h = lerp(h, Math.max(h, REEF.chan), chan);
     if (u < 0) {
-      h = Math.min(h, REEF.hr + REEF.slope * -u);
+      const d = -u;
+      h = Math.min(h, REEF.wallA > 0 ? REEF.hr + REEF.wallA * d + REEF.wallB * d * d : REEF.hr + REEF.slope * d);
     } else {
       const flat = REEF.hr - 0.3 * sstep(5, 30, u) + 0.25 * noise2(x, z);
       h = lerp(flat, 3.0, sstep(60, 85, u));
@@ -223,8 +230,11 @@
           const hx = (depth(x + 1, z) - depth(x - 1, z)) * 0.5, hz = (depth(x, z + 1) - depth(x, z - 1)) * 0.5;
           const slope = Math.max(0.005, -(hx * this.colDx[i] + hz * this.colDz[i]));
           // breaking spreads along the crest: a neighbour already breaking trips this column early
-          const nb = (i > 0 && this.colAge[i - 1] >= 0) || (i < n - 1 && this.colAge[i + 1] >= 0);
-          if (H > gammaBreak(slope) * h * (nb ? 0.85 : 1)) {
+          // ...but no faster than the breaking itself can run sideways (~1.5c), so a
+          // near-critical crest goes as a fast section, not all in the same instant
+          const tTrip = CDX / (1.5 * cOf(h));
+          const nb = (i > 0 && this.colAge[i - 1] >= tTrip) || (i < n - 1 && this.colAge[i + 1] >= tTrip);
+          if (H > gammaBreak(slope) * h * (nb ? 0.88 : 1)) {
             this.colAge[i] = 0; this.colHb[i] = H; this.breakT[i] = this.t;
             this.colXi[i] = slope / Math.sqrt(H / L0); // Iribarren number at breaking
             this.colHw[i] = 0; // no whitewater until the lip lands
@@ -265,9 +275,14 @@
         for (let i = 0; i < n; i++) e[i] = H[i] * H[i];
         for (let i = 1; i < n - 1; i++) {
           if (this.colAge[i] < 0 || this.colAge[i - 1] < 0 || this.colAge[i + 1] < 0 || e[i - 1] <= 0 || e[i + 1] <= 0 || e[i] <= 0) continue;
-          const lim = Math.max(e[i - 1], e[i + 1]);
-          if (e[i] <= lim) continue; // only flatten local peaks
-          const en = e[i] + k * 0.5 * (e[i - 1] + e[i + 1] - 2 * e[i]);
+          // once the tube has collapsed the whitewater bore spreads freely along itself;
+          // before that only local peaks are flattened (the barrel keeps its shape)
+          const bore = this.colAge[i] > TUBE_PH * this.colTi[i];
+          if (!bore && e[i] <= Math.max(e[i - 1], e[i + 1])) continue;
+          let en = e[i] + (bore ? Math.min(0.45, 3.0 * dt) : k) * 0.5 * (e[i - 1] + e[i + 1] - 2 * e[i]);
+          // where the crest folds into a cusp (rays converging behind a reef corner) the bore
+          // can't pile up into a ridge much taller than the water either side of it
+          if (bore) en = Math.min(en, 1.2 * Math.max(e[i - 1], e[i + 1]));
           H[i] = Math.sqrt(en); Q[i] *= en / e[i];
         }
       }

@@ -97,7 +97,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   <button id="startBtn">Paddle out</button>
 </div></div>
 <div id="touch"><div><button data-key="arrowleft" data-code="ArrowLeft">◀</button><button data-key="arrowright" data-code="ArrowRight">▶</button></div><div><button data-key="arrowdown" data-code="ArrowDown">▼</button><button data-key="arrowup" data-code="ArrowUp">▲</button><button data-key=" " data-code=" ">⤓</button></div></div>
-<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v20</div><div id="stats"></div>
+<div id="fps"></div><div id="ver" style="position:fixed;right:12px;bottom:2px;font-size:10px;opacity:.45">v21</div><div id="stats"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 // ============================================================================
@@ -143,18 +143,24 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   const C_DEEP = cOf(79), L0 = g * T_SWELL * T_SWELL / (2 * Math.PI);
 
   // ---------------------------------------------------------------- bathymetry
-  // A left-hand reef pass: peak at the outer tip of the reef (x~0, z~-30),
-  // reef edge angled ~40 deg back toward the island, ends abruptly at a deep
-  // channel (x>~80).  Offshore spur focuses energy onto the peak.
+  // A left-hand reef pass.  Deep shelf water runs right up to the reef, whose outer wall
+  // rises steeply (like a real coral reef), so a wave feels the bottom only in the last
+  // few tens of metres and breaks along the reef's own outline: first at the peak (the
+  // reef's outer tip at x~0, z~-40), then peeling down the reef edge, which runs ~55 deg
+  // back from the swell crest toward the island, until it ends at a deep channel.
+  // Bigger waves break further out on the wall but follow the same line, so they peel
+  // instead of closing out (the old flat 6 m platform closed out every set wave >~5 m).
   const REEF = {
     peakX: 0, peakZ: -40,
-    edgeAngle: 65,    // reef edge right of the peak, degrees from the swell crest
-    endS: 70,         // along-edge length of the reef before it drops into the channel
-    platform: 6.0,    // reef platform depth in front of the breaking ledge
-    platZ: -110,      // offshore edge of the platform (parallel to the swell)
+    edgeAngle: 60,    // reef edge right of the peak, degrees from the swell crest (peel ~0.8c)
+    endS: 100,        // along-edge length of the reef before it drops into the channel
+    platform: 0,      // (old) flat platform depth in front of the reef; 0 = none
+    platZ: -110,
     shelf: 14,        // island shelf depth
     hr: 1.5, slope: 0.1, chan: 6.0,
+    wallA: 0.16, wallB: 0.005, // fore-reef wall: depth = hr + wallA d + wallB d^2 (d = metres off the reef)
   };
+  if (root.REEF_OVR) Object.assign(REEF, root.REEF_OVR);
   const EA = REEF.edgeAngle * Math.PI / 180;
   const EDGE_TX = Math.cos(EA), EDGE_TZ = Math.sin(EA); // unit vector along the reef edge
   const REEF_END = [REEF.peakX + EDGE_TX * REEF.endS, REEF.peakZ + EDGE_TZ * REEF.endS];
@@ -184,14 +190,15 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   function depthRaw(x, z) {
     let h = oceanBase(z);
     // reef platform: offshore edge parallel to the swell, so it shoals without bending
-    h = lerp(REEF.platform, h, sstep(0, 28, REEF.platZ - z));
+    if (REEF.platform > 0) h = lerp(REEF.platform, h, sstep(0, 28, REEF.platZ - z));
     const u = polySD(x, z, REEF_POLY);
     // channel: deep water beside the inner reef, beyond the reef's end
     const sAlong = (x - REEF.peakX) * EDGE_TX + (z - REEF.peakZ) * EDGE_TZ;
     const chan = sstep(-28, -60, u) * sstep(-60, -10, z) * sstep(REEF.endS * 0.5, REEF.endS, sAlong + 20);
     h = lerp(h, Math.max(h, REEF.chan), chan);
     if (u < 0) {
-      h = Math.min(h, REEF.hr + REEF.slope * -u);
+      const d = -u;
+      h = Math.min(h, REEF.wallA > 0 ? REEF.hr + REEF.wallA * d + REEF.wallB * d * d : REEF.hr + REEF.slope * d);
     } else {
       const flat = REEF.hr - 0.3 * sstep(5, 30, u) + 0.25 * noise2(x, z);
       h = lerp(flat, 3.0, sstep(60, 85, u));
@@ -325,8 +332,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           const hx = (depth(x + 1, z) - depth(x - 1, z)) * 0.5, hz = (depth(x, z + 1) - depth(x, z - 1)) * 0.5;
           const slope = Math.max(0.005, -(hx * this.colDx[i] + hz * this.colDz[i]));
           // breaking spreads along the crest: a neighbour already breaking trips this column early
-          const nb = (i > 0 && this.colAge[i - 1] >= 0) || (i < n - 1 && this.colAge[i + 1] >= 0);
-          if (H > gammaBreak(slope) * h * (nb ? 0.85 : 1)) {
+          // ...but no faster than the breaking itself can run sideways (~1.5c), so a
+          // near-critical crest goes as a fast section, not all in the same instant
+          const tTrip = CDX / (1.5 * cOf(h));
+          const nb = (i > 0 && this.colAge[i - 1] >= tTrip) || (i < n - 1 && this.colAge[i + 1] >= tTrip);
+          if (H > gammaBreak(slope) * h * (nb ? 0.88 : 1)) {
             this.colAge[i] = 0; this.colHb[i] = H; this.breakT[i] = this.t;
             this.colXi[i] = slope / Math.sqrt(H / L0); // Iribarren number at breaking
             this.colHw[i] = 0; // no whitewater until the lip lands
@@ -367,9 +377,14 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         for (let i = 0; i < n; i++) e[i] = H[i] * H[i];
         for (let i = 1; i < n - 1; i++) {
           if (this.colAge[i] < 0 || this.colAge[i - 1] < 0 || this.colAge[i + 1] < 0 || e[i - 1] <= 0 || e[i + 1] <= 0 || e[i] <= 0) continue;
-          const lim = Math.max(e[i - 1], e[i + 1]);
-          if (e[i] <= lim) continue; // only flatten local peaks
-          const en = e[i] + k * 0.5 * (e[i - 1] + e[i + 1] - 2 * e[i]);
+          // once the tube has collapsed the whitewater bore spreads freely along itself;
+          // before that only local peaks are flattened (the barrel keeps its shape)
+          const bore = this.colAge[i] > TUBE_PH * this.colTi[i];
+          if (!bore && e[i] <= Math.max(e[i - 1], e[i + 1])) continue;
+          let en = e[i] + (bore ? Math.min(0.45, 3.0 * dt) : k) * 0.5 * (e[i - 1] + e[i + 1] - 2 * e[i]);
+          // where the crest folds into a cusp (rays converging behind a reef corner) the bore
+          // can't pile up into a ridge much taller than the water either side of it
+          if (bore) en = Math.min(en, 1.2 * Math.max(e[i - 1], e[i + 1]));
           H[i] = Math.sqrt(en); Q[i] *= en / e[i];
         }
       }
@@ -1261,7 +1276,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       const TUBE = S.TUBE_PH, COLL = S.COLL_PH, PI = Math.PI;
       const t = this.time;
       this._wvFrame = (this._wvFrame || 0) + 1; // one count per frame: far slots alternate frames
-      const qS = this._qS || (this._qS = new Float32Array(NX));
+      const qS = this._qS || (this._qS = new Float32Array(NX)), dScale = S.getDepthScale();
       const aT = this.wvT, aI = this.wvIn, aF = this.wvFace, aTh = this.wvThin, aFo = this.wvFoam, aDe = this.wvDepth, aWe = this.wvWet, aFl = this.wvFlow;
       const gDepth = this.wDepth, gFoam = this.wFoam, gWet = this.wWet;
       const o = this._ho || (this._ho = [0, 0]);
@@ -1286,9 +1301,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           const c = Math.round(WX0 + i * WDX - S.COLX0);
           qS[i] = (c < 0 || c >= S.NCOL || !w.colOk[c] || w.colAge[c] < 0) ? 0 : clamp(w.colAge[c] / (w.colTi[c] * 1.7), 0, 1);
         }
-        const dq = 0.13 * WDX;
-        for (let i = 1; i < NX; i++) qS[i] = Math.min(qS[i], qS[i - 1] + dq);
-        for (let i = NX - 2; i >= 0; i--) qS[i] = Math.min(qS[i], qS[i + 1] + dq);
+        // (the mouth scales with the wave: ~8 m long on a 4.5 m wave, longer on bigger ones)
+        const dqOf = (i) => { const c = clamp(Math.round(WX0 + i * WDX - S.COLX0), 0, S.NCOL - 1); return 0.13 * WDX * clamp(4.5 / Math.max(1, w.colHb[c]), 0.3, 1); };
+        for (let i = 1; i < NX; i++) qS[i] = Math.min(qS[i], qS[i - 1] + dqOf(i));
+        for (let i = NX - 2; i >= 0; i--) qS[i] = Math.min(qS[i], qS[i + 1] + dqOf(i));
         const col = (i) => {
           const kk = base + i;
           const x = WX0 + i * WDX, c = Math.round(x - S.COLX0);
@@ -1310,7 +1326,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
               const plunge = clamp((w.colXi[c] - 0.2) / 0.6, 0.3, 1); // Iribarren -> plunging intensity
               const fun = 1 - 0.4 * sstep(TUBE - 1.5, COLL, ph); // funnel: narrows down the whitewater
               Hv = Math.max(H, Math.min(Hb * fun, 1.25 * H)); // crest feeding the lip: the barrel shrinks as the wave loses energy
-              const shoal = sstep(0.12, 0.35, this.wDepth[this.gridK(i, zc)] / Math.max(0.5, Hv)); // fades where the bore runs into the shallows
+              const shoal = sstep(0.12, 0.35, this.wDepth[this.gridK(i, zc)] * dScale / Math.max(0.5, Hv)); // fades where the bore runs into the shallows (real depth: the reef scales with big swells)
               const settle = sstep(COLL - 1.2, COLL, ph); // the barrel holds over the whitewater, then folds into the bore
               on = sstep(0.02, 0.15, ph) * shoal * (1 - settle);
               q = qS[i] * on;
@@ -1361,7 +1377,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
           for (let k = 1; k <= SEG.NO; k++) { const u = k / SEG.NO; if (wq > 0) herm(dT, yT, Lo, 0, dTip, yTip, Lo * tpx, Lo * tpy, u, o); put(0, H, o[0], o[1], u, 0, 1); }
           // underside of the lip (the barrel ceiling): tip -> top of the tube
           const cover = sstep(0.15, 0.8, q);
-          for (let k = 0; k < SEG.NC; k++) { const u = 1 - k / SEG.NC; if (wq > 0) herm(dC, yC, Lc, 0, dTip, yTip, Lc * tpx, Lc * tpy, u, o); put(0, H, o[0], o[1], u, cover, 1); }
+          // (it meets the tip at an angle from the inside, so the lip has a rounded edge and
+          // the underside can never bulge out through the outer surface near the tip)
+          const dlt = 0.5 * thk, cpx = Math.cos(phi + dlt), cpy = Math.sin(phi + dlt);
+          for (let k = 0; k < SEG.NC; k++) { const u = 1 - k / SEG.NC; if (wq > 0) herm(dC, yC, Lc, 0, dTip, yTip, Lc * cpx, Lc * cpy, u, o); put(0, H, o[0], o[1], u, cover, 1); }
           // back wall of the tube: top of the tube -> R, curling from the ceiling down into the face
           for (let k = 0; k < SEG.NI; k++) {
             const u = k / (SEG.NI - 1), yp = H - (H - yR) * Math.pow(u, 0.9);
@@ -1499,16 +1518,20 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         fragmentShader: `precision highp float; uniform vec3 uSun; uniform vec3 uCam; uniform float uTime; uniform vec3 uHorizon; uniform float uFogNear; uniform float uFogFar;
           varying float vA; varying float vH; varying vec3 vW; ${FRAG_COMMON}
           void main(){
-            float nz = vnoise(vW.xz * 1.7 + vec2(0.0, -uTime * 1.3)) * 0.6 + vnoise(vW.xy * 3.1 + uTime * 0.7) * 0.4;
-            float a = vA * (0.75 + 0.5 * nz);
-            if (a < 0.03 || a < bayer4(gl_FragCoord.xy) * 0.9 + 0.05) discard;
+            // churning whitewater: solid clumps of foam that roll and boil, with only a thin
+            // dithered fringe around them (not an even see-through curtain)
+            float nz = vnoise(vec2(vW.x * 0.8 + vW.z * 0.5, vW.y * 1.1 - uTime * 1.6)) * 0.5
+                     + vnoise(vW.xz * 2.1 + vec2(uTime * 0.4, -uTime * 1.1)) * 0.3
+                     + vnoise(vW.xy * 4.7 + uTime * 0.9) * 0.2;
+            float a = smoothstep(0.40, 0.58, vA * (0.5 + 0.95 * nz));
+            if (vA < 0.03 || a < bayer4(gl_FragCoord.xy) * 0.96 + 0.02) discard;
             vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); vec3 v = normalize(uCam - vW); if (dot(n, v) < 0.0) n = -n;
             float lit = 0.62 + 0.38 * max(0.0, dot(n, normalize(uSun + vec3(0.0, 0.6, 0.0))));
             // aerated water: bright where it faces up / the sky, blue-grey in its own shadow
             // and near the base where it is mixed with green water
             float baseK = smoothstep(0.0, 0.55, vH);
             vec3 c = mix(vec3(0.50, 0.68, 0.72), vec3(0.98, 0.99, 1.0), lit * (0.55 + 0.45 * baseK));
-            c *= 0.88 + 0.18 * smoothstep(0.35, 0.75, nz);
+            c *= 0.80 + 0.30 * smoothstep(0.25, 0.85, nz) + 0.08 * vnoise(vW.xy * 9.0 - uTime * 2.0); // boiling, mottled foam
             c = mix(c, vec3(0.30, 0.62, 0.64), (1.0 - baseK) * 0.35);
             float dist = length(uCam - vW); c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
             gl_FragColor = vec4(posterize(c, 9.0), 1.0); }`,
@@ -1776,19 +1799,24 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 
   // ---------------------------------------------------------------- break-line prediction
   // Dry-run two reference swells so we know where each column breaks (by size).
-  const XT0 = -10, XT1 = 60;
+  const XT0 = -10, XT1 = 90;
   let breakTable = [], BT_H = [], lastBreak = [];
   const BT_H0 = [0.6, 1.2, 1.8, 2.3, 2.8];
   function rebuildBreakTable() {
     const sc = S.getDepthScale(); breakTable = []; BT_H = BT_H0.map(h => h * sc);
     for (const H0 of BT_H) {
-      const w = new S.Wave(H0, ocean.spawnZ); const zb = new Float32Array(XT1 - XT0 + 1).fill(NaN);
+      const w = new S.Wave(H0, ocean.spawnZ); const zb = new Float32Array(XT1 - XT0 + 1).fill(NaN), zs = zb.slice();
       for (let t = 0; t < 110; t += 1 / 15) {
         w.step(1 / 15);
-        for (let x = XT0; x <= XT1; x++) { const c = x - S.COLX0; if (isNaN(zb[x - XT0]) && w.colAge[c] >= 0) zb[x - XT0] = w.colZ[c]; }
+        for (let x = XT0; x <= XT1; x++) {
+          const c = x - S.COLX0;
+          if (isNaN(zb[x - XT0]) && w.colAge[c] >= 0) zb[x - XT0] = w.colZ[c];
+          // where the swell starts to stand up (H ~ 0.35 h): the takeoff zone starts here
+          if (isNaN(zs[x - XT0]) && w.colH[c] > 0.35 * S.depth(x, w.colZ[c])) zs[x - XT0] = w.colZ[c];
+        }
         if (w.dead) break;
       }
-      breakTable.push({ H0, zb });
+      breakTable.push({ H0, zb, zs });
     }
     // last column of the reef that breaks for each reference swell (the channel starts after it)
     lastBreak = breakTable.map(bt => { let L = XT0; for (let x = XT0; x <= XT1; x++) if (!isNaN(bt.zb[x - XT0])) L = x; return L; });
@@ -1807,12 +1835,14 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   }
   function btIndex(H0) { let j = 0; while (j < BT_H.length - 2 && H0 > BT_H[j + 1]) j++; return { j, t: clamp((H0 - BT_H[j]) / (BT_H[j + 1] - BT_H[j]), 0, 1.3) }; }
   function channelX(H0) { const { j, t } = btIndex(H0); return lerp(lastBreak[j], lastBreak[j + 1], t) + 2; }
-  function breakZ(x, H0) {
+  function btLerp(key, x, H0) {
     const i = clamp(Math.round(x) - XT0, 0, XT1 - XT0);
     const { j, t } = btIndex(H0);
-    const a = breakTable[j].zb[i], b = breakTable[j + 1].zb[i];
+    const a = breakTable[j][key][i], b = breakTable[j + 1][key][i];
     return lerp(isNaN(a) ? b : a, isNaN(b) ? a : b, t);
   }
+  const breakZ = (x, H0) => btLerp('zb', x, H0);
+  const standZ = (x, H0) => btLerp('zs', x, H0);
   // travel time along a column (for ETAs)
   const ETA_X = 20, ETA_Z0 = -700; const etaTab = [];
   { let t = 0; for (let z = ETA_Z0; z < 120; z += 1) { etaTab.push(t); t += 1 / S.celerity(ETA_X, z); } }
@@ -1951,7 +1981,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
   function goWave(w) {
     G.wave = w;
     const zb = breakZ(G.takeX, w.H0);
-    const lead = 13 + 5 * w.H0;
+    // sit just outside where this wave stands up: on a steep reef that is only a few tens
+    // of metres outside the break, whatever the size
+    const zs = standZ(G.takeX, w.H0);
+    const lead = window.__leadK ? window.__leadK(zb, zs, w) : clamp(isNaN(zs) ? 13 + 5 * w.H0 : 0.9 * (zb - zs), 8, 13 + 5 * w.H0);
     surfer.reset(G.takeX, zb - lead); G.spot = { x: G.takeX, z: zb - lead };
     surfer.psi = 0.35; // facing the beach, angled toward the peel
     surfer.state = 'sit';
@@ -1964,6 +1997,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     G.mode = 'waiting'; G.ride = { t: 0, turns: [], tube: 0, maxSpeed: 0, maxG: 0, dist: 0, turnAcc: 0, turnStart: null, wave: w, label };
     flash(`${G.ride.label.set} · ${G.ride.label.ft.toFixed(0)} ft — get ready`, 2.2);
   }
+  // past the end of the reef (along its edge), where the wave runs off into the channel
+  function pastReef() { const EAr = S.REEF.edgeAngle * Math.PI / 180; return (surfer.x - S.REEF.peakX) * Math.cos(EAr) + (surfer.z - S.REEF.peakZ) * Math.sin(EAr) > S.REEF.endS - 4; }
   function flash(t, dur) { G.msg = t; G.msgT = dur || 2; }
 
   function endRide(result, good) {
@@ -2149,7 +2184,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
         }
         // paddle hard once the wave is close (or when told to)
         const bw0 = surfer.info.wave; const close = bw0 && bw0.d < bw0.wf + 10;
-        S.SP.paddle = (close || driveInput() || bc.weight > 0) ? 1.9 : bc.weight < 0 ? 0.9 : 1.55;
+        // bigger surf, bigger board: a gun paddles faster, in step with the faster waves
+        S.SP.paddle = ((close || driveInput() || bc.weight > 0) ? 1.9 : bc.weight < 0 ? 0.9 : 1.55) * S.getDepthScale();
       }
       surfer.step(h, ocean, input);
     }
@@ -2178,7 +2214,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       if (bw.age >= 0) {
         // once a section has broken, only the face under the lip is rideable: up on the
         // breaking crest (or behind it) the lip takes you with it
-        const onLip = u < 0.16 && bw.d > -0.4 * bw.wb && bw.age < tTube;
+        // (where the wave runs off into deep water the broken crest backs off: no lip left)
+        const onLip = u < 0.16 && bw.d > -0.4 * bw.wb && bw.age < tTube && bw.H > 0.45 * S.depth(surfer.x, surfer.z) && !pastReef();
         G.lipT = onLip ? (G.lipT || 0) + dt : Math.max(0, (G.lipT || 0) - dt * 2);
         if (G.lipT > 0.35) wipeout(bw.age < tImp ? 'Went over the falls' : 'Sucked over with the lip');
         else if (onLip) surfer.bal += dt * 0.6; // hung up in the lip: fighting to stay on
@@ -2198,8 +2235,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       if (atChannel && r.t > 3 && G.mode === 'ride') { flash('Made the channel!', 1.5); }
       if (surfer.x > chanX && r.t > 3 && G.mode === 'ride') endRide('Rode it all the way to the channel', true);
       const dep = S.depth(surfer.x, surfer.z);
-      const sAlong = (surfer.x - S.REEF.peakX) * Math.cos(65 * Math.PI / 180) + (surfer.z - S.REEF.peakZ) * Math.sin(65 * Math.PI / 180);
-      if (r.t > 3 && sAlong > S.REEF.endS - 2 && dep > 3.6 && bw.age < 0) endRide('Kicked out in the channel', true);
+      const EAr = S.REEF.edgeAngle * Math.PI / 180, sAlong = (surfer.x - S.REEF.peakX) * Math.cos(EAr) + (surfer.z - S.REEF.peakZ) * Math.sin(EAr);
+      // off the end of the reef the wave backs off in the deep channel (even a broken section
+      // loses its push there): that's the end of the ride, not a wipeout
+      if (r.t > 3 && sAlong > S.REEF.endS - 4 && (dep > 3.6 * S.getDepthScale() || dep > 0.75 * bw.H)) endRide('Kicked out in the channel', true);
       // turns
       trackTurns(dt, bw);
       if (G.mode === 'ride' && r.t > 60) endRide('Long ride', true);

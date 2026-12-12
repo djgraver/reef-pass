@@ -561,7 +561,7 @@
       const TUBE = S.TUBE_PH, COLL = S.COLL_PH, PI = Math.PI;
       const t = this.time;
       this._wvFrame = (this._wvFrame || 0) + 1; // one count per frame: far slots alternate frames
-      const qS = this._qS || (this._qS = new Float32Array(NX));
+      const qS = this._qS || (this._qS = new Float32Array(NX)), dScale = S.getDepthScale();
       const aT = this.wvT, aI = this.wvIn, aF = this.wvFace, aTh = this.wvThin, aFo = this.wvFoam, aDe = this.wvDepth, aWe = this.wvWet, aFl = this.wvFlow;
       const gDepth = this.wDepth, gFoam = this.wFoam, gWet = this.wWet;
       const o = this._ho || (this._ho = [0, 0]);
@@ -586,9 +586,10 @@
           const c = Math.round(WX0 + i * WDX - S.COLX0);
           qS[i] = (c < 0 || c >= S.NCOL || !w.colOk[c] || w.colAge[c] < 0) ? 0 : clamp(w.colAge[c] / (w.colTi[c] * 1.7), 0, 1);
         }
-        const dq = 0.13 * WDX;
-        for (let i = 1; i < NX; i++) qS[i] = Math.min(qS[i], qS[i - 1] + dq);
-        for (let i = NX - 2; i >= 0; i--) qS[i] = Math.min(qS[i], qS[i + 1] + dq);
+        // (the mouth scales with the wave: ~8 m long on a 4.5 m wave, longer on bigger ones)
+        const dqOf = (i) => { const c = clamp(Math.round(WX0 + i * WDX - S.COLX0), 0, S.NCOL - 1); return 0.13 * WDX * clamp(4.5 / Math.max(1, w.colHb[c]), 0.3, 1); };
+        for (let i = 1; i < NX; i++) qS[i] = Math.min(qS[i], qS[i - 1] + dqOf(i));
+        for (let i = NX - 2; i >= 0; i--) qS[i] = Math.min(qS[i], qS[i + 1] + dqOf(i));
         const col = (i) => {
           const kk = base + i;
           const x = WX0 + i * WDX, c = Math.round(x - S.COLX0);
@@ -610,7 +611,7 @@
               const plunge = clamp((w.colXi[c] - 0.2) / 0.6, 0.3, 1); // Iribarren -> plunging intensity
               const fun = 1 - 0.4 * sstep(TUBE - 1.5, COLL, ph); // funnel: narrows down the whitewater
               Hv = Math.max(H, Math.min(Hb * fun, 1.25 * H)); // crest feeding the lip: the barrel shrinks as the wave loses energy
-              const shoal = sstep(0.12, 0.35, this.wDepth[this.gridK(i, zc)] / Math.max(0.5, Hv)); // fades where the bore runs into the shallows
+              const shoal = sstep(0.12, 0.35, this.wDepth[this.gridK(i, zc)] * dScale / Math.max(0.5, Hv)); // fades where the bore runs into the shallows (real depth: the reef scales with big swells)
               const settle = sstep(COLL - 1.2, COLL, ph); // the barrel holds over the whitewater, then folds into the bore
               on = sstep(0.02, 0.15, ph) * shoal * (1 - settle);
               q = qS[i] * on;
@@ -661,7 +662,10 @@
           for (let k = 1; k <= SEG.NO; k++) { const u = k / SEG.NO; if (wq > 0) herm(dT, yT, Lo, 0, dTip, yTip, Lo * tpx, Lo * tpy, u, o); put(0, H, o[0], o[1], u, 0, 1); }
           // underside of the lip (the barrel ceiling): tip -> top of the tube
           const cover = sstep(0.15, 0.8, q);
-          for (let k = 0; k < SEG.NC; k++) { const u = 1 - k / SEG.NC; if (wq > 0) herm(dC, yC, Lc, 0, dTip, yTip, Lc * tpx, Lc * tpy, u, o); put(0, H, o[0], o[1], u, cover, 1); }
+          // (it meets the tip at an angle from the inside, so the lip has a rounded edge and
+          // the underside can never bulge out through the outer surface near the tip)
+          const dlt = 0.5 * thk, cpx = Math.cos(phi + dlt), cpy = Math.sin(phi + dlt);
+          for (let k = 0; k < SEG.NC; k++) { const u = 1 - k / SEG.NC; if (wq > 0) herm(dC, yC, Lc, 0, dTip, yTip, Lc * cpx, Lc * cpy, u, o); put(0, H, o[0], o[1], u, cover, 1); }
           // back wall of the tube: top of the tube -> R, curling from the ceiling down into the face
           for (let k = 0; k < SEG.NI; k++) {
             const u = k / (SEG.NI - 1), yp = H - (H - yR) * Math.pow(u, 0.9);
@@ -799,16 +803,20 @@
         fragmentShader: `precision highp float; uniform vec3 uSun; uniform vec3 uCam; uniform float uTime; uniform vec3 uHorizon; uniform float uFogNear; uniform float uFogFar;
           varying float vA; varying float vH; varying vec3 vW; ${FRAG_COMMON}
           void main(){
-            float nz = vnoise(vW.xz * 1.7 + vec2(0.0, -uTime * 1.3)) * 0.6 + vnoise(vW.xy * 3.1 + uTime * 0.7) * 0.4;
-            float a = vA * (0.75 + 0.5 * nz);
-            if (a < 0.03 || a < bayer4(gl_FragCoord.xy) * 0.9 + 0.05) discard;
+            // churning whitewater: solid clumps of foam that roll and boil, with only a thin
+            // dithered fringe around them (not an even see-through curtain)
+            float nz = vnoise(vec2(vW.x * 0.8 + vW.z * 0.5, vW.y * 1.1 - uTime * 1.6)) * 0.5
+                     + vnoise(vW.xz * 2.1 + vec2(uTime * 0.4, -uTime * 1.1)) * 0.3
+                     + vnoise(vW.xy * 4.7 + uTime * 0.9) * 0.2;
+            float a = smoothstep(0.40, 0.58, vA * (0.5 + 0.95 * nz));
+            if (vA < 0.03 || a < bayer4(gl_FragCoord.xy) * 0.96 + 0.02) discard;
             vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); vec3 v = normalize(uCam - vW); if (dot(n, v) < 0.0) n = -n;
             float lit = 0.62 + 0.38 * max(0.0, dot(n, normalize(uSun + vec3(0.0, 0.6, 0.0))));
             // aerated water: bright where it faces up / the sky, blue-grey in its own shadow
             // and near the base where it is mixed with green water
             float baseK = smoothstep(0.0, 0.55, vH);
             vec3 c = mix(vec3(0.50, 0.68, 0.72), vec3(0.98, 0.99, 1.0), lit * (0.55 + 0.45 * baseK));
-            c *= 0.88 + 0.18 * smoothstep(0.35, 0.75, nz);
+            c *= 0.80 + 0.30 * smoothstep(0.25, 0.85, nz) + 0.08 * vnoise(vW.xy * 9.0 - uTime * 2.0); // boiling, mottled foam
             c = mix(c, vec3(0.30, 0.62, 0.64), (1.0 - baseK) * 0.35);
             float dist = length(uCam - vW); c = mix(c, uHorizon, smoothstep(uFogNear, uFogFar, dist));
             gl_FragColor = vec4(posterize(c, 9.0), 1.0); }`,
