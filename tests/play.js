@@ -9,6 +9,9 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
   await page.route('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js', r=>r.fulfill({path:'/root/dl/three/package/build/three.min.js',contentType:'application/javascript'}));
   await page.route(/fonts\.(googleapis|gstatic)/, r=>r.abort());
   if(opts.amp!==undefined) await page.addInitScript((a)=>{ window.AMP_OVR=+a; }, opts.amp);
+  if(opts.camf) await page.addInitScript((v)=>{ const [back,side,side0,look]=v.split(',').map(Number); window.__camF={back,side,side0,look}; }, opts.camf);
+  // physics overrides for A/B tests: au= (open-face amplitude dispersion), dk= dr= (along-crest speed averaging)
+  for(const [k,g] of [['au','AMP_U_OVR'],['dk','DIFF_K_OVR'],['dr','DIFF_R_OVR']]) if(opts[k]!==undefined) await page.addInitScript(([g,v])=>{ window[g]=+v; }, [g,opts[k]]);
   await page.goto('http://localhost:8123/'+(opts.page||'index.html'));
   await page.waitForFunction(()=>window.__frames>3,{timeout:120000});
   if(opts.title){ await page.screenshot({path:opts.title}); }
@@ -48,7 +51,9 @@ const { chromium } = require('/opt/node22/lib/node_modules/playwright');
         // anticipate: where the heading will be once the current turn rate settles (a human eases off early)
         const yr=(s.yawRate||0)*57.3, side=Math.sign(Math.atan2(s.fx*bw.dz - s.fz*bw.dx, 1e-9)||1);
         const pred=ang + (+(o.ant||0.3))*(window.__lastAng!==undefined? (ang-window.__lastAng)/0.03 : 0); window.__lastAng=ang;
-        if(pred<tg-5) K['arrowleft']=true; else if(pred>tg+5) K['arrowright']=true; else if(u>0.2&&u<0.65) K['arrowup']=true; },30); return; }
+        if(pred<tg-5) K['arrowleft']=true; else if(pred>tg+5) K['arrowright']=true; else if(u>0.2&&u<0.65 && !o.stall) K['arrowup']=true;
+        // stall=N: brake (Down) while more than N m ahead of the curl, to get barrelled
+        if(o.stall){ const S=window.SurfPhys, W=bw.wave; let cx=null; for(let x=-20;x<140;x++){ if(W.colAge[x-S.COLX0]>=0) cx=x; else if(cx!==null) break; } if(cx!==null && s.x-cx > +o.stall) K['arrowdown']=true; } },30); return; }
     if(o.keys==='1'){ // drive with real key state: hold right, alternate up/down on the face
       window.__apActive=false; const K=window.__keys; setInterval(()=>{ const G=window.__G; const t=G.ride?G.ride.t:0; if(G.mode!=='ride'){K['arrowright']=K['arrowup']=K['arrowdown']=false; return;} K['arrowright']=true; const ph=(t%2.0)/2.0; K['arrowup']=ph<0.3; K['arrowdown']=ph>=0.5&&ph<0.8; },30); return; }
     window.__dirInput=()=>{

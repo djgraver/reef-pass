@@ -201,7 +201,7 @@
     // sit just outside where this wave stands up: on a steep reef that is only a few tens
     // of metres outside the break, whatever the size
     const zs = standZ(G.takeX, w.H0);
-    const lead = window.__leadK ? window.__leadK(zb, zs, w) : clamp(isNaN(zs) ? 13 + 5 * w.H0 : 0.9 * (zb - zs), 8, 13 + 5 * w.H0);
+    const lead = window.__leadK ? window.__leadK(zb, zs, w) : clamp(isNaN(zs) ? 13 + 5 * w.H0 : 1.0 * (zb - zs), 8, 13 + 5 * w.H0); // (steep crests run faster near the break, so sit a little further out)
     surfer.reset(G.takeX, zb - lead); G.spot = { x: G.takeX, z: zb - lead };
     surfer.psi = 0.35; // facing the beach, angled toward the peel
     surfer.state = 'sit';
@@ -411,7 +411,7 @@
       // catch detection: board moving with the wave on its front face
       if (bw) {
         const vn = surfer.vx * bw.dx + surfer.vz * bw.dz;
-        const caught = bw.d > -0.8 && bw.d < bw.wf + 0.5 && vn > 0.7 * bw.c && surfer.slope > 0.12;
+        const caught = bw.d > -0.8 && bw.d < bw.wf + 0.5 && vn > 0.7 * (bw.cl || bw.c) && surfer.slope > 0.12; // (vs the linear wave speed: a steep crest runs faster but is no harder to catch)
         if (caught) { G.caught = true; G.catchT += dt; } else if (G.caught) G.catchT += dt;
         if (G.caught && G.assist && G.catchT > 0.2) popUp();
         if (G.caught && !G.assist && G.catchT > 1.6) wipeout('Too late on the pop-up — pearled');
@@ -789,10 +789,13 @@
         const crest = sp.clone().addScaledVector(n, -dd); crest.y = 0;
         // distance from the crest: close enough that the wave fills a third of the frame,
         // backing off when the rider drops toward the flats
-        const back = Math.max(3.8 + 1.7 * H, dd + 3.5 + H);
-        wantPos = crest.clone().addScaledVector(n, back).addScaledVector(tng, 1.2 + H * 0.4).add(new V3(0, 0.55 + H * 0.45, 0));
+        // It sits well down the line toward the shoulder, so it looks back into the barrel:
+        // early in the tube the rider shows through the mouth, deeper in the lip covers them.
+        const CF = window.__camF || { back: 1.15, side: 1.4, side0: 2.0, look: 0.3 };
+        const back = CF.back * Math.max(3.8 + 1.7 * H, dd + 3.5 + H);
+        wantPos = crest.clone().addScaledVector(n, back).addScaledVector(tng, CF.side0 + H * CF.side).add(new V3(0, 0.55 + H * 0.45, 0));
         // look at the face, a little behind the rider so the curl is in frame
-        wantLook = crest.clone().addScaledVector(n, Math.min(wf * 0.3, 1.5)).addScaledVector(tng, -1.0 - H * 0.5).add(new V3(0, H * 0.5, 0));
+        wantLook = crest.clone().addScaledVector(n, Math.min(wf * 0.3, 1.5)).addScaledVector(tng, -1.0 - H * CF.look).add(new V3(0, H * 0.5, 0));
         // keep the rider well inside the frame vertically (drop to the flats / climb to the lip)
         wantLook.addScaledVector(n, clamp(dd - 1.5, -2, 6) * 0.5);
         k = 2.2; fov = 58;

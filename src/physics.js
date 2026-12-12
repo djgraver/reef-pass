@@ -153,6 +153,19 @@
   const COLX0 = -240, NCOL = 581, CDX = 1;
   let waveId = 0;
   const AMP = root.AMP_OVR !== undefined ? root.AMP_OVR : 0.8;
+  const AMP_U = root.AMP_U_OVR !== undefined ? root.AMP_U_OVR : 1.0;
+  const DIFF_K = root.DIFF_K_OVR !== undefined ? root.DIFF_K_OVR : 0.5;
+  const DIFF_R = root.DIFF_R_OVR !== undefined ? root.DIFF_R_OVR : 12;
+  function boxAlong(src, dst, R, n) { // running mean over +-R columns, clamped at the ends
+    let sum = 0, cnt = 0;
+    for (let k = 0; k <= R && k < n; k++) { sum += src[k]; cnt++; }
+    for (let i = 0; i < n; i++) {
+      dst[i] = sum / cnt;
+      const add = i + R + 1, rem = i - R;
+      if (add < n) { sum += src[add]; cnt++; }
+      if (rem >= 0) { sum -= src[rem]; cnt--; }
+    }
+  }
   function gammaBreak(slope) { return clamp(0.78 + 1.2 * slope, 0.78, 1.0); }
 
   class Wave {
@@ -166,7 +179,7 @@
       this.colDiss = new Float32Array(n); this.colHb = new Float32Array(n);
       this.colDx = new Float32Array(n); this.colDz = new Float32Array(n).fill(1);
       this.colOk = new Uint8Array(n).fill(1);
-      this.colH_d = new Float32Array(n); this.colL = new Float32Array(n); this.colC = new Float32Array(n);
+      this.colH_d = new Float32Array(n); this.colL = new Float32Array(n); this.colC = new Float32Array(n); this.colCe = new Float32Array(n);
       this.colR = new Float32Array(n); this.colSE = new Float32Array(n);
       this.zx = new Float32Array(n); this.znew = new Float32Array(n); this.flux = new Float32Array(n + 1);
       this.breakT = new Float32Array(n).fill(-1);
@@ -185,34 +198,53 @@
       const n = NCOL, Z = this.colZ, Q = this.colQ, zx = this.zx, zn = this.znew;
       this.t += dt;
       // 1) eikonal front, Godunov upwind
+      // A swell ~140 m long can't follow depth changes much shorter than its own length
+      // (rays are only valid when the bottom changes slowly): it feels the reef wall averaged
+      // along its crest, which keeps the crest line close to straight instead of bending
+      // around every corner of the reef.  So the speed that moves the crest is partly the
+      // local speed and partly the speed averaged along ~DIFF_R metres of crest.
+      const cl = this._cl || (this._cl = new Float32Array(n)), cs = this._cs || (this._cs = new Float32Array(n));
+      for (let i = 0; i < n; i++) cl[i] = celerity(COLX0 + i * CDX, Z[i]);
+      if (DIFF_K > 0) {
+        const R = DIFF_R, tmp = this._ct || (this._ct = new Float32Array(n));
+        boxAlong(cl, tmp, R, n); boxAlong(tmp, cs, R, n);
+      }
       for (let i = 0; i < n; i++) {
         const x = COLX0 + i * CDX, z = Z[i];
         const dm = i > 0 ? (z - Z[i - 1]) / CDX : 0;
         const dp = i < n - 1 ? (Z[i + 1] - z) / CDX : 0;
         const a = Math.min(dm, 0), b = Math.max(dp, 0);
         const p2 = Math.max(a * a, b * b);
-        let c = celerity(x, z);
-        // amplitude dispersion: in shallow water a broken bore runs faster than linear
-        // theory.  Without it the part of the crest already broken over the shallow reef
-        // lags far behind and the wave wraps around the reef too much.
-        // (only the broken water: the open face keeps linear speed, so takeoffs feel the same)
+        let c = DIFF_K > 0 ? cl[i] + DIFF_K * (cs[i] - cl[i]) : cl[i];
+        // amplitude dispersion: a steep shoaling wave runs faster than linear theory,
+        // c ~ sqrt(g (h + H)), and a broken bore faster still (like a hydraulic jump,
+        // c ~ sqrt(g h (1 + a)(2 + a) / 2), a = H / h).  This is what keeps a real crest
+        // fairly straight as it stands up on a reef: the part already feeling the reef is
+        // slowed less than linear theory says, so it refracts less (with linear speeds the
+        // crest swung ~30 deg round the reef and the whitewater made a kink behind the peak).
         const Hc = this.colH[i];
-        if (AMP > 0 && Hc > 0.05 && this.colAge[i] >= 0) {
+        if ((AMP > 0 || AMP_U > 0) && Hc > 0.05) {
           const h = depth(x, z);
           if (h > 0.15) {
             const sh = clamp(1.5 - 10 * h / (c * T_SWELL), 0, 1);
             if (sh > 0) {
-              // unbroken: c ~ sqrt(g (h + H)); a broken bore runs like a hydraulic jump,
-              // c ~ sqrt(g h (1 + a)(2 + a) / 2) with a = H / h
-              const a = Math.min(Hc / h, this.colAge[i] >= 0 ? 1.5 : 1);
-              const f = this.colAge[i] >= 0 ? Math.sqrt((1 + a) * (2 + a) / 2) : Math.sqrt(1 + a);
-              // eased in from the lip landing to the tube collapsing: the barrel itself still
-              // travels with the wave, only the whitewater behind it runs ahead
-              const ph = this.colAge[i] / (this.colTi[i] || 0.9);
-              c *= 1 + AMP * sh * sstep(1.0, 3.0, ph) * (f - 1);
+              const age = this.colAge[i];
+              // open face: grows in as the wave stands up (H/h 0.3 -> 0.8), so swells in deep
+              // water keep their linear speed
+              const ar = age >= 0 ? Math.min(this.colHb[i] / Math.max(h, 0.15), 1) : Math.min(Hc / h, 1);
+              const fu = 1 + AMP_U * sh * sstep(0.3, 0.8, ar) * (Math.sqrt(1 + ar) - 1);
+              if (age < 0) c *= fu;
+              else {
+                const a = Math.min(Hc / h, 1.5), fb = 1 + AMP * sh * (Math.sqrt((1 + a) * (2 + a) / 2) - 1);
+                // the barrel keeps the speed the wave broke at; the whitewater behind it
+                // eases into bore speed as the tube collapses
+                const ph = age / (this.colTi[i] || 0.9);
+                c *= lerp(fu, Math.max(fu, fb), sstep(1.0, 3.0, ph));
+              }
             }
           }
         }
+        this.colCe[i] = c; // the speed the crest really moves at (rider physics uses it)
         zn[i] = z + dt * c * Math.sqrt(1 + p2);
         // central slope for the normal
         zx[i] = 0.5 * (dm + dp) * (i > 0 && i < n - 1 ? 1 : 2);
@@ -315,7 +347,8 @@
       for (let c = 0; c < NCOL; c++) {
         const h = Math.max(0.2, depth(COLX0 + c, this.colZ[c]));
         const cc = cOf(h);
-        this.colH_d[c] = h; this.colC[c] = cc; this.colL[c] = cc * T_SWELL;
+        // wavelength (face shape) from linear theory; speed = how fast this crest really moves
+        this.colH_d[c] = h; this.colC[c] = this.colCe[c] > 0 ? this.colCe[c] : cc; this.colL[c] = cc * T_SWELL;
         this.colR[c] = clamp(this.colH[c] / (0.88 * h), 0, 1);
         const sr = sstep(0.40, 1.0, this.colR[c]), a = this.colAge[c];
         this.colSE[c] = a < 0 ? sr : lerp(sr, 1, sstep(0, 0.3, a));
@@ -458,7 +491,7 @@
         const h = wv.colH_d[c0];
         const uw = wv.colC[c0] * e / (h + Math.max(0, e));
         ux += uw * wv.colDx[c0]; uz += uw * wv.colDz[c0];
-        if (Math.abs(d) < Math.abs(bestD)) { bestD = d; best = { wave: wv, d, H, age, wf: p.wf, wb: p.wb, Hw, r, c: wv.colC[c0], dx: wv.colDx[c0], dz: wv.colDz[c0], col: c0, h }; }
+        if (Math.abs(d) < Math.abs(bestD)) { bestD = d; best = { wave: wv, d, H, age, wf: p.wf, wb: p.wb, Hw, r, c: wv.colC[c0], cl: wv.colL[c0] / T_SWELL, dx: wv.colDx[c0], dz: wv.colDz[c0], col: c0, h }; }
       }
       if (out) { out.eta = eta; out.ux = ux; out.uz = uz; out.wave = best; }
       return eta;
